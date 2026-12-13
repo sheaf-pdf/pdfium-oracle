@@ -95,9 +95,11 @@ mod tests {
 
     #[test]
     fn a_claim_reads_across_comment_lines() {
-        assert_eq!(claims("PDFium as of chromium/8152."), ["8152"]);
-        assert_eq!(claims("// PDFium as of\n    // chromium/8000"), ["8000"]);
-        assert_eq!(claims("//! as\n//! of chromium/1 and as of chromium/2"), ["1", "2"]);
-        assert!(claims("has of chromium/1").is_empty());
+        // Written in pieces, so that this file makes no claim itself.
+        let c = "chromium/";
+        assert_eq!(claims(&format!("PDFium as of {c}8152.")), ["8152"]);
+        assert_eq!(claims(&format!("// PDFium as of\n    // {c}8000")), ["8000"]);
+        assert_eq!(claims(&format!("//! as\n//! of {c}1 and as of {c}2")), ["1", "2"]);
+        assert!(claims(&format!("has of {c}1")).is_empty());
     }
 }

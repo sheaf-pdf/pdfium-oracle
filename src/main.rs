@@ -51,7 +51,7 @@ enum Command {
         #[command(flatten)]
         sets: SetArgs,
         /// The cases whose names match this glob alone.
-        #[arg(long)]
+        #[arg(long, value_name = "GLOB")]
         case: Option<String>,
     },
     /// Hold each answer to the one recorded; list what's otherwise.
@@ -61,7 +61,7 @@ enum Command {
         #[command(flatten)]
         sets: SetArgs,
         /// The cases whose names match this glob alone.
-        #[arg(long)]
+        #[arg(long, value_name = "GLOB")]
         case: Option<String>,
     },
     /// Write each set's answers as chromium-N.txt, N the build bound.
@@ -162,8 +162,8 @@ struct LibArgs {
 
 #[derive(Args)]
 struct CacheArgs {
-    /// The folder builds are fetched into, each as pdfium-N/: the config's
-    /// folder's target/ by default.
+    /// The folder builds are fetched into, each as pdfium-N/: target/ in
+    /// the config's root by default.
     #[arg(long)]
     cache: Option<PathBuf>,
     /// Fetch a build whose release gives no SHA-256 digest.
@@ -177,7 +177,7 @@ struct SetArgs {
     sets: Vec<PathBuf>,
     /// The config's sets with this path, or a component of their path,
     /// alone (as many as wanted).
-    #[arg(long = "set")]
+    #[arg(long = "set", value_name = "SET")]
     only: Vec<String>,
 }
 

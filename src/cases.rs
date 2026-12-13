@@ -9,7 +9,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{Generator, Loaded};
+use crate::config::{Generator, How, Loaded};
 use crate::set::{Set, read_cases};
 
 /// The shim that runs a `python` set's cases.py and writes its cases.
@@ -20,17 +20,18 @@ pub const SHIM: &str = include_str!("../shim/write_cases.py");
 pub fn generate(loaded: &Loaded, set: &Set, generator: &Generator, out: &Path) -> Result<()> {
     let folder = std::path::absolute(&set.folder)?;
     let out = std::path::absolute(out)?;
-    let (mut command, what) = match generator.command()? {
-        None => {
+    let (mut command, what) = match generator.how()? {
+        How::Shim => {
             let mut c = Command::new("python3");
             c.args(["-I", "-B", "-c", SHIM]).arg(&folder).arg(&out).current_dir(&loaded.root);
             (c, "cases.py".to_string())
         }
-        Some(argv) => {
+        How::Command(argv) => {
             let mut c = Command::new(&argv[0]);
             c.args(&argv[1..]).arg(&out).current_dir(&folder);
             (c, argv.join(" "))
         }
+        How::Kept => bail!("{}: kept as it is, with no generator", set.name),
     };
     let status = command.status().with_context(|| format!("{}: running {what}", set.name))?;
     if !status.success() {
@@ -69,6 +70,10 @@ fn listing(dir: &Path) -> Result<BTreeSet<String>> {
 /// What the generator writes held to the set: each file that differs, or
 /// is on one side alone, listed. How many.
 pub fn compare(loaded: &Loaded, set: &Set, generator: &Generator, out: &mut dyn Write) -> Result<usize> {
+    if let How::Kept = generator.how()? {
+        writeln!(out, "{}: {} cases, kept as they are", set.name, read_cases(&set.folder)?.len())?;
+        return Ok(0);
+    }
     let tmp = tempfile::tempdir()?;
     generate(loaded, set, generator, tmp.path())?;
     let made_dir = tmp.path().join("cases");

@@ -1,0 +1,12 @@
+# pdfium-oracle's own set: one or two cases of each kind, copied with their
+# answers at chromium/8152 from pdf-lint's and ccitt's sets, and asked live
+# by `cargo test` where the pinned build is fetched (`just pdfium`).
+
+[[set]]
+path = "tests/set"
+# Copied, not generated.
+generator = "none"
+
+[pins]
+check = ["README.md", "src/**/*.rs", "tests/*.rs"]
+named = [["README.md"]]

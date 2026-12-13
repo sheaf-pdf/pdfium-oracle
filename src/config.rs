@@ -31,9 +31,9 @@ pub struct SetConfig {
     /// The set's folder, from the root.
     pub path: PathBuf,
     /// How its cases are written: `"python"` (the default), its `cases.py`
-    /// through the shim, run from the root, or a command, run in the set's
-    /// folder with the
-    /// folder to write into as its last argument.
+    /// through the shim, run from the root; a command, run in the set's
+    /// folder with the folder to write into as its last argument; or
+    /// `"none"`, a set kept as it is.
     #[serde(default)]
     pub generator: Generator,
 }
@@ -48,15 +48,25 @@ pub enum Generator {
     Command(Vec<String>),
 }
 
+/// How a set's cases are written.
+pub enum How<'a> {
+    /// Its cases.py, through the shim.
+    Shim,
+    /// A command.
+    Command(&'a [String]),
+    /// None: the set is kept as it is.
+    Kept,
+}
+
 impl Generator {
-    /// The command a set's generator is, or None for the shim.
-    pub fn command(&self) -> Result<Option<&[String]>> {
+    pub fn how(&self) -> Result<How<'_>> {
         match self {
-            Generator::Python => Ok(None),
-            Generator::Named(n) if n == "python" => Ok(None),
-            Generator::Named(n) => bail!("a set's generator is \"python\" or a command, not {n:?}"),
+            Generator::Python => Ok(How::Shim),
+            Generator::Named(n) if n == "python" => Ok(How::Shim),
+            Generator::Named(n) if n == "none" => Ok(How::Kept),
+            Generator::Named(n) => bail!("a set's generator is \"python\", \"none\" or a command, not {n:?}"),
             Generator::Command(c) if c.is_empty() => bail!("a set's generator command is empty"),
-            Generator::Command(c) => Ok(Some(c)),
+            Generator::Command(c) => Ok(How::Command(c)),
         }
     }
 }
@@ -187,7 +197,7 @@ mod tests {
             let config = loaded.config().unwrap();
             assert!(!config.sets.is_empty(), "{dir}");
             for set in &config.sets {
-                assert!(set.generator.command().unwrap().is_none(), "{dir}");
+                assert!(matches!(set.generator.how().unwrap(), How::Shim), "{dir}");
             }
             assert_eq!(loaded.lock().unwrap().build, "8152", "{dir}");
         }
@@ -195,11 +205,16 @@ mod tests {
 
     #[test]
     fn a_generator_is_python_or_a_command() {
-        let c: Config = toml::from_str("[[set]]\npath = \"a\"\n[[set]]\npath = \"b\"\ngenerator = \"python\"\n[[set]]\npath = \"c\"\ngenerator = [\"./gen\", \"x\"]").unwrap();
-        assert!(c.sets[0].generator.command().unwrap().is_none());
-        assert!(c.sets[1].generator.command().unwrap().is_none());
-        assert_eq!(c.sets[2].generator.command().unwrap().unwrap(), ["./gen", "x"]);
+        let c: Config = toml::from_str(
+            "[[set]]\npath = \"a\"\n[[set]]\npath = \"b\"\ngenerator = \"python\"\n[[set]]\npath = \"c\"\n\
+             generator = [\"./gen\", \"x\"]\n[[set]]\npath = \"d\"\ngenerator = \"none\"",
+        )
+        .unwrap();
+        assert!(matches!(c.sets[0].generator.how().unwrap(), How::Shim));
+        assert!(matches!(c.sets[1].generator.how().unwrap(), How::Shim));
+        assert!(matches!(c.sets[2].generator.how().unwrap(), How::Command(c) if c == ["./gen", "x"]));
+        assert!(matches!(c.sets[3].generator.how().unwrap(), How::Kept));
         let bad: Config = toml::from_str("[[set]]\npath = \"a\"\ngenerator = \"ruby\"").unwrap();
-        assert!(bad.sets[0].generator.command().is_err());
+        assert!(bad.sets[0].generator.how().is_err());
     }
 }

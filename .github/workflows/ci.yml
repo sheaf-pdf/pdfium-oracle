@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    name: just ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: dtolnay/rust-toolchain@1.92
+      - run: rustup default stable
+      - uses: extractions/setup-just@v4
+      # The pinned build, its SHA-256 checked against the lock and its
+      # provenance verified by gh, which the token lets read it. The token
+      # is this step's alone: no later step, and no process that binds
+      # PDFium, has it.
+      - name: Fetch the pinned PDFium
+        run: just pdfium
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Checks
+        run: just ci
