@@ -49,6 +49,17 @@ fn canvas_size(width: c_int, height: c_int) -> Result<()> {
     Ok(())
 }
 
+/// The canvas a case's width and height (decimals) are drawn at: each the
+/// C int FPDFBitmap_Create takes, a size past one refused (never drawn at
+/// its low 32 bits, as ctypes passed it), held to CANVAS pixels.
+fn canvas(w: &str, h: &str) -> Result<(c_int, c_int)> {
+    let (Ok(width), Ok(height)) = (w.parse::<c_int>(), h.parse::<c_int>()) else {
+        bail!("fax: a width or height past a C int, which FPDFBitmap_Create takes: {w} × {h}");
+    };
+    canvas_size(width, height)?;
+    Ok((width, height))
+}
+
 /// The bytes a pixel takes in each bitmap format PDFium gives (gray, BGR,
 /// BGRx, BGRA).
 fn pixel_size(format: c_int) -> Option<usize> {
@@ -114,15 +125,6 @@ fn grey(channel: &[u8]) -> bool {
 fn decimal(digits: &[u8]) -> String {
     let t = digits.iter().position(|&d| d != b'0').map_or(&digits[digits.len() - 1..], |p| &digits[p..]);
     String::from_utf8(t.to_vec()).expect("ASCII digits")
-}
-
-/// A decimal as ctypes gives it to a C int: its low 32 bits.
-fn c_int_of(decimal: &str) -> c_int {
-    let mut v: u64 = 0;
-    for d in decimal.bytes() {
-        v = v.wrapping_mul(10).wrapping_add((d - b'0') as u64);
-    }
-    v as c_int
 }
 
 /// `re.match(rb"/Width (\d+) /Height (\d+)", entries)`: the two numbers.
@@ -199,8 +201,7 @@ impl Lib {
         let Some((w, h)) = width_height(entries) else {
             bail!("fax: the entries don't open with /Width and /Height");
         };
-        let (width, height) = (c_int_of(&w), c_int_of(&h));
-        canvas_size(width, height)?;
+        let (width, height) = canvas(&w, &h)?;
 
         // The XObject: its bitmap, and the page drawn at its size.
         let file = fax_xobject(entries, data, &w, &h);
@@ -335,7 +336,20 @@ mod tests {
         assert_eq!(rows_words(3, &rows), "3x3 r00*2 rff");
         assert_eq!(width_height(b"/Width 007 /Height 6 /K -1"), Some(("7".into(), "6".into())));
         assert_eq!(width_height(b"/Height 6"), None);
-        assert_eq!(c_int_of("4294967301"), 5);
+    }
+
+    /// A width or height past a C int is refused, not drawn at its low 32
+    /// bits (4,294,967,304 as 8).
+    #[test]
+    fn a_size_past_a_c_int_is_refused() {
+        assert_eq!(canvas("20", "6").unwrap(), (20, 6));
+        assert_eq!(canvas("0", "6").unwrap(), (0, 6));
+        assert_eq!(canvas("2147483647", "0").unwrap(), (c_int::MAX, 0));
+        for (w, h) in [("4294967304", "6"), ("20", "2147483648"), ("99999999999999999999", "1")] {
+            let e = canvas(w, h).unwrap_err().to_string();
+            assert!(e.contains("past a C int"), "{e}");
+        }
+        assert!(canvas("15000", "15000").unwrap_err().to_string().contains("more than"));
     }
 
     #[test]

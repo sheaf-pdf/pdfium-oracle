@@ -3,6 +3,7 @@
 //! it. `kinds` lists it; `run`, `check`, `record` and `ask` answer by it.
 
 use std::collections::BTreeMap;
+use std::ffi::{c_int, c_ulong};
 
 use anyhow::{Result, anyhow, bail};
 
@@ -416,21 +417,34 @@ fn gfx(lib: &Lib, _: &str, files: &Files) -> Result<String> {
     Ok(content_answer(lib.gfx(file(files, "pdf")?)?))
 }
 
-fn gfx_text(lib: &Lib, _: &str, files: &Files) -> Result<String> {
+/// A `.queries` file's searches, each `text<TAB>flags` on a line, the flags
+/// the unsigned long FPDFText_FindStart takes: flags past one, or below 0,
+/// are refused, never searched with their low 64 bits as ctypes passed
+/// them.
+fn queries(text: &[u8]) -> Result<Vec<(String, c_ulong)>> {
     let mut queries = Vec::new();
-    if let Some(text) = opt(files, "queries").filter(|q| !q.is_empty()) {
-        let text = std::str::from_utf8(text).map_err(|_| anyhow!("a .queries file that isn't UTF-8"))?;
-        for line in py_splitlines(text) {
-            if line.is_empty() {
-                continue;
-            }
-            let [query, flags] = line.split('\t').collect::<Vec<_>>()[..] else {
-                bail!("a .queries line that isn't `text<TAB>flags`: {line:?}");
-            };
-            let flags = py_int(flags).ok_or_else(|| anyhow!("invalid literal for int(): {flags:?}"))?;
-            queries.push((query.to_string(), flags));
+    let text = std::str::from_utf8(text).map_err(|_| anyhow!("a .queries file that isn't UTF-8"))?;
+    for line in py_splitlines(text) {
+        if line.is_empty() {
+            continue;
         }
+        let [query, flags] = line.split('\t').collect::<Vec<_>>()[..] else {
+            bail!("a .queries line that isn't `text<TAB>flags`: {line:?}");
+        };
+        let flags = py_int(flags).ok_or_else(|| anyhow!("invalid literal for int(): {flags:?}"))?;
+        let flags = c_ulong::try_from(flags).map_err(|_| {
+            anyhow!("gfx-text: the flags {flags} aren't an unsigned long, which FPDFText_FindStart takes")
+        })?;
+        queries.push((query.to_string(), flags));
     }
+    Ok(queries)
+}
+
+fn gfx_text(lib: &Lib, _: &str, files: &Files) -> Result<String> {
+    let queries = match opt(files, "queries") {
+        Some(text) if !text.is_empty() => queries(text)?,
+        _ => Vec::new(),
+    };
     Ok(content_answer(lib.gfx_text(file(files, "pdf")?, &queries)?))
 }
 
@@ -459,18 +473,25 @@ fn forms_ap_all(lib: &Lib, _: &str, files: &Files) -> Result<String> {
     Ok(content_answer(saved.as_ref().map(forms::forms_ap_all).transpose()?))
 }
 
-fn forms_press(lib: &Lib, _: &str, files: &Files) -> Result<String> {
-    // `[int(w) for w in press.split()]`: bytes split on ASCII whitespace.
-    let presses = file(files, "press")?
+/// A `.press` file's annotation indices, `[int(w) for w in press.split()]`
+/// (bytes split on ASCII whitespace), each the C int FPDFPage_GetAnnot
+/// takes: an index past one is refused, never pressed at its low 32 bits
+/// as ctypes passed it.
+fn presses(press: &[u8]) -> Result<Vec<c_int>> {
+    press
         .split(|b| b" \t\n\r\x0b\x0c".contains(b))
         .filter(|w| !w.is_empty())
         .map(|w| {
             let text = String::from_utf8_lossy(w);
-            py_int(&text)
-                .and_then(|v| i64::try_from(v).ok())
-                .ok_or_else(|| anyhow!("invalid literal for int(): {text:?}"))
+            let index = py_int(&text).ok_or_else(|| anyhow!("invalid literal for int(): {text:?}"))?;
+            c_int::try_from(index)
+                .map_err(|_| anyhow!("forms-press: the index {index} is past a C int, which FPDFPage_GetAnnot takes"))
         })
-        .collect::<Result<Vec<i64>>>()?;
+        .collect()
+}
+
+fn forms_press(lib: &Lib, _: &str, files: &Files) -> Result<String> {
+    let presses = presses(file(files, "press")?)?;
     let saved = lib
         .form_saved(file(files, "pdf")?, Some(&presses))
         .map_err(|e| if e.to_string().starts_with("forms-press") { e } else { anyhow!("forms-press: {e}") })?;
@@ -504,6 +525,24 @@ fn fax(lib: &Lib, _: &str, files: &Files) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A press or a search's flags past the C type PDFium takes it as is
+    /// refused, not passed as its low bits.
+    #[test]
+    fn a_number_past_its_c_type_is_refused() {
+        assert_eq!(presses(b" 0 1\n2\t-1 ").unwrap(), [0, 1, 2, -1]);
+        assert_eq!(presses(b"2147483647").unwrap(), [c_int::MAX]);
+        for press in [b"4294967297".as_slice(), b"2147483648", b"-2147483649", b"99999999999999999999999"] {
+            let e = presses(press).unwrap_err().to_string();
+            assert!(e.contains("past a C int"), "{e}");
+        }
+        assert!(presses(b"x").unwrap_err().to_string().contains("invalid literal"));
+        assert_eq!(queries(b"a\t0\nb\t18446744073709551615\n").unwrap(), [("a".into(), 0), ("b".into(), c_ulong::MAX)]);
+        for flags in ["18446744073709551616", "18446744073709551617", "-1"] {
+            let e = queries(format!("a\t{flags}").as_bytes()).unwrap_err().to_string();
+            assert!(e.contains("aren't an unsigned long"), "{e}");
+        }
+    }
 
     #[test]
     fn every_kind_once() {

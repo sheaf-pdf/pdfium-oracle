@@ -3,6 +3,7 @@
 //! `forms_ap`, `forms_ap_all` and `forms_press` read it after the save.
 
 use std::collections::HashSet;
+use std::ffi::c_int;
 
 use anyhow::{Result, bail};
 
@@ -230,7 +231,7 @@ pub fn forms_ap_all(saved: &Saved) -> Result<Vec<String>> {
 
 /// pdfium.py's `forms_press` after the save: each widget's `/AS`, then
 /// each field's full name from `/Fields` down and its own `/V`.
-pub fn forms_press(saved: &Saved, presses: &[i64]) -> Result<Vec<String>> {
+pub fn forms_press(saved: &Saved, presses: &[c_int]) -> Result<Vec<String>> {
     let objects = Objects::read(&saved.bytes)?;
     let annots = annotations("forms-press", &objects, saved.given.len(), |v| Ok(get(&objects, v)))?;
     if saved.taken.iter().any(|t| !t) {

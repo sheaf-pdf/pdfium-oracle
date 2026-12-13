@@ -378,7 +378,7 @@ lists them from the registry in `src/kinds.rs`.
 | `fonts`, `fonts-heights`, `fonts-boxes`, `fonts-embedded` | `.pdf` | The text page's characters and origins; with `-heights`, the first's loose box; with `-boxes`, each one's box and loose box; with `-embedded`, whether the first text object's font draws in the embedded program (`FPDFFont_GetIsEmbedded`). |
 | `gfx-geom` | `.pdf` | Page 0's view size, quarter turns, and `FPDF_PageToDevice` at four points. |
 | `gfx` | `.pdf` | Page 0's leaf objects in page space, forms walked: stroke styles and dashes, image quads, text render modes, top-level clip paths, and marked-content stacks. Then each non-generated character's origin. |
-| `gfx-text` | `.pdf` [`.queries`] | The text page's reading-order characters (generated line breaks, soft hyphens), `FPDFText_CountRects`, and each query's `FPDFText_FindStart` matches as logical indices. A query that is empty or starts with NUL (which PDFium matches without end), or that matches more than 65,536 times, is refused. |
+| `gfx-text` | `.pdf` [`.queries`] | The text page's reading-order characters (generated line breaks, soft hyphens), `FPDFText_CountRects`, and each query's `FPDFText_FindStart` matches as logical indices. A query that is empty or starts with NUL (which PDFium matches without end), or that matches more than 65,536 times, is refused, as are flags an `unsigned long` can't hold. |
 | `annots` | `.pdf` | Page 0's annotations: subtype, flags, rect, border, strings, quad points, line, vertices, ink, and links' destinations and actions. A destination is its page, its view's number, and the view's numbers: an XYZ's three, each `null` where the array has none, or `unread` where PDFium can't read them (an array short of five); a FitR's four in the array's order, never sorted. |
 | `annots-flatten-display`, `annots-flatten-print` | `.pdf` | `FPDFPage_Flatten`'s status, the annotations left, and each path in page space. |
 | `outlines` | `.pdf` | Each bookmark, depth first: depth, title, count, style, color, destination page and action. |
@@ -389,15 +389,18 @@ lists them from the registry in `src/kinds.rs`.
 | `forms-kind` | `.pdf` | `kind N`, as `FPDF_GetFormType` numbers the document's form. |
 | `forms-ap` | `.pdf` | The normal appearance PDFium makes for each text widget that has none, read back from the file `FPDF_SaveAsCopy` writes: `/BBox`, `/Matrix`, each path painted, the clip, and each `Tj` with its font, size, origin and codes. |
 | `forms-ap-all` | `.pdf` | Each widget's `/AS` and every `/N`, `/D` and `/R` appearance (by state where there are states) from the saved file, item by item. |
-| `forms-press` | `.pdf` `.press` | Each widget's `/AS` and each field's `/V` in the file saved after the widgets listed are pressed in turn with the pointer. |
-| `fax` | `.dict` `.fax` | A `/CCITTFaxDecode` image asked three ways: `xobject`, its decoded bitmap; `drawn`, the page drawn at its size (at most 2^25 pixels); and `inline`, where PDFium ends it as an inline image, its bitmap, and the paths drawn after it. |
+| `forms-press` | `.pdf` `.press` | Each widget's `/AS` and each field's `/V` in the file saved after the widgets listed are pressed in turn with the pointer. An index a C `int` can't hold is refused. |
+| `fax` | `.dict` `.fax` | A `/CCITTFaxDecode` image asked three ways: `xobject`, its decoded bitmap; `drawn`, the page drawn at its size (at most 2^25 pixels, and a width and height a C `int` holds); and `inline`, where PDFium ends it as an inline image, its bitmap, and the paths drawn after it. |
 
 An answer writes numbers as C's `%.9g`, and bytes as one word: printable
 ASCII as it is, any other byte (and `%`) as `%XX`, nothing as `%`, and more
 than 64 bytes as `#LENGTH:FNV-1a`. Text PDFium gives as UTF-16 is written
 as its UTF-8 bytes, a surrogate PDFium gives alone (it keeps one where a
 file's text has it) as WTF-8, its code point's three bytes: U+D800 is
-`%ED%A0%80`. The tool was ported from pdfium.py, a
+`%ED%A0%80`. A number of the case's own that PDFium takes as a C type
+that can't hold it (`forms-press`' index, `fax`'s width and height,
+`gfx-text`'s flags) is refused: the tool never asks PDFium another question
+than the case's. The tool was ported from pdfium.py, a
 Python oracle, and gave its answers byte for byte when it replaced it, the
 way it asked PDFium included. Where pdfium.py recursed
 (reading a saved file's objects, walking a form's fields), the tool stops

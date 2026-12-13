@@ -231,7 +231,7 @@ impl Lib {
     /// the save, and the saved bytes. `forms_press`' environment where there
     /// are presses, else `forms`', every callback null. None where the file,
     /// its page or the environment doesn't load.
-    pub fn form_saved(&self, data: &[u8], presses: Option<&[i64]>) -> Result<Option<Saved>> {
+    pub fn form_saved(&self, data: &[u8], presses: Option<&[c_int]>) -> Result<Option<Saved>> {
         let b = self.b;
         let Some(doc) = self.doc(data) else { return Ok(None) };
         let info = Held::new(if presses.is_some() { Info::pressing() } else { Info::new() });
@@ -245,8 +245,7 @@ impl Lib {
             if let Some(presses) = presses {
                 info.set_page(page);
                 for &index in presses {
-                    // ctypes' c_int: the index's low 32 bits.
-                    let Some(annot) = guard.annot(index as c_int) else {
+                    let Some(annot) = guard.annot(index) else {
                         bail!("forms-press: no annotation {index} to press");
                     };
                     let a = annot.handle;

@@ -663,7 +663,7 @@ impl Lib {
     /// merged selection rectangles' count, and each query's matches. A query
     /// must be text PDFium searches for (not empty, no NUL first, which
     /// PDFium matches without end); a search past HITS matches is refused.
-    pub fn gfx_text(&self, data: &[u8], queries: &[(String, i128)]) -> Result<Option<Vec<String>>> {
+    pub fn gfx_text(&self, data: &[u8], queries: &[(String, c_ulong)]) -> Result<Option<Vec<String>>> {
         let b = self.b;
         for (query, _) in queries {
             if query.is_empty() || query.starts_with('\0') {
@@ -724,8 +724,7 @@ impl Lib {
             for (query, flags) in queries {
                 let mut u16s: Vec<u16> = query.encode_utf16().collect();
                 u16s.push(0);
-                // ctypes' c_ulong: the flags' low 64 bits.
-                let h = b.FPDFText_FindStart(tp, u16s.as_ptr(), *flags as u64 as c_ulong, 0);
+                let h = b.FPDFText_FindStart(tp, u16s.as_ptr(), *flags, 0);
                 let mut hits = Vec::new();
                 if !h.is_null() {
                     let search = Search { b, handle: h, _text: PhantomData };
