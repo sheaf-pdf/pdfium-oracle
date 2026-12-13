@@ -1,23 +1,41 @@
 [package]
 name = "pdfium-oracle"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
+rust-version = "1.92"
+license = "MIT OR Apache-2.0"
+description = "PDFium as an oracle: test cases asked of a pinned PDFium build, each answer one line, held to the answers recorded at the pin"
+repository = "https://github.com/sheaf-pdf/pdfium-oracle"
+readme = "README.md"
+keywords = ["pdf", "pdfium", "oracle", "testing"]
+categories = ["command-line-utilities", "development-tools::testing"]
 publish = false
-description = "Spike: oracle/pdfium.py's case kinds asked of PDFium through pdfium-render's raw bindings"
-
-[features]
-default = ["pdfium_8125"]
-# pdfium-render's bindings, one set at a time: its bindgen files can't be
-# included together.
-pdfium_8125 = ["pdfium-render/pdfium_8125"]
-pdfium_future = ["pdfium-render/pdfium_future"]
 
 [dependencies]
 anyhow = "1"
+clap = { version = "4.5", features = ["derive"] }
+glob = "0.3"
 # Inflates the /FlateDecode streams PDFium's FPDF_SaveAsCopy writes, as
-# pdfium.py's zlib.decompress does.
-miniz_oxide = "0.8"
-pdfium-render = { version = "=0.9.6", default-features = false, features = ["thread_safe"] }
+# pdfium.py's zlib.decompress did, and compresses the CMYK check's page.
+miniz_oxide = { version = "0.8", features = ["with-alloc"] }
+# A library's exported symbols, read from its file without loading it.
+object = { version = "0.37", default-features = false, features = ["read_core", "elf", "std"] }
+# Pinned exactly: compat/ holds a build to what its pdfium_8125 bindings
+# bind. No thread_safe: the oracle is single-threaded, and that feature's
+# global mutex would deadlock a PDFium callback that called into PDFium.
+pdfium-render = { version = "=0.9.6", default-features = false, features = ["pdfium_8125"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+toml = "0.9"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "deny"
 
 [profile.release]
 debug = 1

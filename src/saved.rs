@@ -133,11 +133,9 @@ fn word(data: &[u8], i: usize) -> (&[u8], usize) {
     (&data[i..j], j)
 }
 
-/// Python's `float(word)` for the words PDFium writes. Rust's parser takes
-/// what Python's does but `_` between digits, which Python takes and no
-/// PDFium writer writes.
+/// Python's `float(word)` (`fmt::py_float`).
 fn number(word: &[u8]) -> Option<f64> {
-    std::str::from_utf8(word).ok()?.parse().ok()
+    crate::fmt::py_float(std::str::from_utf8(word).ok()?)
 }
 
 fn digits(w: &[u8]) -> Option<u64> {
