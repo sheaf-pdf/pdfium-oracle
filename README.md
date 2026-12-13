@@ -373,7 +373,7 @@ lists them from the registry in `src/kinds.rs`.
 | `kids` | `.obj` [`.objects`] | Page 0's width and height with the page tree's `/Kids` given, or `no-page`. |
 | `info` | `.obj` `.tag` [`.objects`] | The `/Info` entry `FPDF_GetMetaText` gives for the key (the tag's bytes to its first NUL, whatever their encoding), `text` and the text (`%` where it is empty); `no-text` where it gives no text at all, which it does for a document with no `/Info` dictionary; or `no-document`. |
 | `pages` | `.pdf` | `FPDF_GetPageCount`, then each page to two past it (the count taken at most 64, so up to 66 pages): width, height and quarter turns, or `null`. |
-| `avail` | `.pdf` [`.password`] | The file fed to `FPDFAvail_*` from its first 1,024 bytes, opened with the password's bytes (to its first NUL, whatever their encoding): linearization, what each stage took, and each page's availability. |
+| `avail` | `.pdf` [`.password`] | The file fed to `FPDFAvail_*` from its first 1,024 bytes, opened with the password's bytes (to its first NUL, whatever their encoding): linearization, what each stage took, and each page's availability. A stage that never answers is `stuck`: PDFium asks for nothing more, or still asks after 4,096 rounds of being given what it asked. |
 | `spaces` | `.pdf` | Each 8x1 unfiltered image's component count, from its raw length. |
 | `fonts`, `fonts-heights`, `fonts-boxes`, `fonts-embedded` | `.pdf` | The text page's characters and origins; with `-heights`, the first's loose box; with `-boxes`, each one's box and loose box; with `-embedded`, whether the first text object's font draws in the embedded program (`FPDFFont_GetIsEmbedded`). |
 | `gfx-geom` | `.pdf` | Page 0's view size, quarter turns, and `FPDF_PageToDevice` at four points, asked at a device size of the view size in points rounded half to even (at least 1), which the answer doesn't state; `dev unasked` in place of the points where that size is no number or past a C `int` (an infinite width, for a `/MediaBox` past an `f32`'s range). |
@@ -381,8 +381,8 @@ lists them from the registry in `src/kinds.rs`.
 | `gfx-text` | `.pdf` [`.queries`] | The text page's reading-order characters (generated line breaks, soft hyphens), `FPDFText_CountRects`, and each query's `FPDFText_FindStart` matches as logical indices. A query that is empty or starts with NUL (which PDFium matches without end), or that matches more than 65,536 times, is refused, as are flags an `unsigned long` can't hold. |
 | `annots` | `.pdf` | Page 0's annotations: subtype, flags, rect, border, strings, quad points, line, vertices, ink, and links' destinations and actions. A destination is its page, its view's number, and the view's numbers: an XYZ's three, each `null` where the array has none, or `unread` where PDFium can't read them (an array short of five); a FitR's four in the array's order, never sorted. |
 | `annots-flatten-display`, `annots-flatten-print` | `.pdf` | `FPDFPage_Flatten`'s status, the annotations left, and each path in page space, the page loaded again; `no-page` in place of the rest where it doesn't load again. |
-| `outlines` | `.pdf` | Each bookmark, depth first: depth, title, count, style, color, destination page and action. |
-| `labels` | `.pdf` | The page count, then each page's `FPDF_GetPageLabel`. |
+| `outlines` | `.pdf` | Each bookmark, depth first, to a depth of 32 and at most 256 bookmarks (one met again ends its siblings): depth, title, count, style, color, destination page and action. |
+| `labels` | `.pdf` | The page count, then each page's `FPDF_GetPageLabel` to one past the count (the count taken at most 64), `null` where it gives none. |
 | `attachments` | `.pdf` | Each embedded file's name, description, subtype, relationship and data, or `unreadable`. A text PDFium gives none of (a description or relationship where the file specification is a string) is `null`, an empty one `%`. |
 | `viewer` | `.pdf` | `FPDF_VIEWERREF_*`'s print scaling, copies, duplex, page range and names, and the catalog's `/Lang`. |
 | `forms` | `.pdf` | Page 0's widgets under a form-fill environment: field type, flags, full name, and a text field's value. |
@@ -400,9 +400,13 @@ file's text has it) as WTF-8, its code point's three bytes: U+D800 is
 `%ED%A0%80`. A number of the case's own that PDFium takes as a C type
 that can't hold it (`forms-press`' index, `fax`'s width and height,
 `gfx-text`'s flags) is refused: the tool never asks PDFium another question
-than the case's. The tool was ported from pdfium.py, a
-Python oracle, and gave its answers byte for byte when it replaced it, the
-way it asked PDFium included. Where pdfium.py recursed
+than the case's.
+
+The tool was ported from pdfium.py, a Python oracle, and asks each
+question the way pdfium.py asked it. Where pdfium.py read PDFium's reply
+otherwise than PDFium gave it, through Python's or ctypes' semantics, the
+tool reads it as PDFium does; v0.1.0's release notes name each answer that
+differs from pdfium.py's records, and why. Where pdfium.py recursed
 (reading a saved file's objects, walking a form's fields), the tool stops
 where Python's recursion limit stopped it, at a depth of 1,000, with an
 error naming the case.
