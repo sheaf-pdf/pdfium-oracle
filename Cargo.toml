@@ -1,0 +1,23 @@
+[package]
+name = "pdfium-oracle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: oracle/pdfium.py's case kinds asked of PDFium through pdfium-render's raw bindings"
+
+[features]
+default = ["pdfium_8125"]
+# pdfium-render's bindings, one set at a time: its bindgen files can't be
+# included together.
+pdfium_8125 = ["pdfium-render/pdfium_8125"]
+pdfium_future = ["pdfium-render/pdfium_future"]
+
+[dependencies]
+anyhow = "1"
+# Inflates the /FlateDecode streams PDFium's FPDF_SaveAsCopy writes, as
+# pdfium.py's zlib.decompress does.
+miniz_oxide = "0.8"
+pdfium-render = { version = "=0.9.6", default-features = false, features = ["thread_safe"] }
+
+[profile.release]
+debug = 1
