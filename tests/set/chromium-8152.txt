@@ -66,3 +66,5 @@ viewer-copies-integer	scaling 1 copies 3 duplex 0 range none lang %
 viewer-copies-by-reference	scaling 1 copies 3 duplex 0 range none lang %
 info-title-lone-surrogate	text %ED%A0%80A
 links-xyz-short-fitr-reversed	idx 0 sub 2 flags 0 rect 0 0 20 20 dest 1 1 unread ; idx 1 sub 2 flags 0 rect 0 0 20 20 dest 1 1 null null null ; idx 2 sub 2 flags 0 rect 0 0 20 20 dest 1 5 100 200 10 20
+info-not-a-dictionary	no-text
+attachments-string-filespec	att 0 name plain.txt desc null sub % rel null data unreadable ; att 1 name b.txt desc % sub % rel % data hi

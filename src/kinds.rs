@@ -91,7 +91,8 @@ pub static KINDS: &[Kind] = &[
             need("tag", "the key asked"),
             may("objects", "objects after /Info's"),
         ],
-        answer: "text and the entry FPDF_GetMetaText gives, or no-document",
+        answer: "text and the entry FPDF_GetMetaText gives, no-text where it gives none (no /Info dictionary), \
+                 or no-document",
         ask: info,
     },
     Kind {
@@ -355,7 +356,8 @@ fn info(lib: &Lib, _: &str, files: &Files) -> Result<String> {
     let made = pdf(&Page { info: Some(file(files, "obj")?), objects: opt(files, "objects"), ..Page::default() })?;
     Ok(match lib.meta(&made, file(files, "tag")?) {
         None => "no-document".into(),
-        Some(text) => format!("text {}", esc(&text)),
+        Some(None) => "no-text".into(),
+        Some(Some(text)) => format!("text {}", esc(&text)),
     })
 }
 

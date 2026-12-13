@@ -1081,10 +1081,14 @@ impl Lib {
                     out.push(format!("att {i} null"));
                     continue;
                 }
-                let name = u16_text(|p, n| b.FPDFAttachment_GetName(att, p as *mut _, n)).unwrap_or_default();
-                let desc = u16_text(|p, n| b.FPDFAttachment_GetDescription(att, p as *mut _, n)).unwrap_or_default();
-                let sub = u16_text(|p, n| b.FPDFAttachment_GetSubtype(att, p as *mut _, n)).unwrap_or_default();
-                let rel = u16_text(|p, n| b.FPDFAttachment_GetAFRelationship(att, p as *mut _, n)).unwrap_or_default();
+                // A text PDFium gives none of (a length of 0: a description
+                // or relationship where the file specification is a string,
+                // not a dictionary) is `null`, told apart from an empty one.
+                let word = |text: Option<Vec<u8>>| text.map_or("null".to_string(), |t| esc(&t));
+                let name = word(u16_text(|p, n| b.FPDFAttachment_GetName(att, p as *mut _, n)));
+                let desc = word(u16_text(|p, n| b.FPDFAttachment_GetDescription(att, p as *mut _, n)));
+                let sub = word(u16_text(|p, n| b.FPDFAttachment_GetSubtype(att, p as *mut _, n)));
+                let rel = word(u16_text(|p, n| b.FPDFAttachment_GetAFRelationship(att, p as *mut _, n)));
                 let mut olen: c_ulong = 0;
                 let fword = if b.FPDFAttachment_GetFile(att, null_mut(), 0, &mut olen) != 0 {
                     let mut fbuf = vec![0u8; (olen as usize).max(1)];
@@ -1093,13 +1097,7 @@ impl Lib {
                 } else {
                     "unreadable".into()
                 };
-                out.push(format!(
-                    "att {i} name {} desc {} sub {} rel {} data {fword}",
-                    esc(&name),
-                    esc(&desc),
-                    esc(&sub),
-                    esc(&rel)
-                ));
+                out.push(format!("att {i} name {name} desc {desc} sub {sub} rel {rel} data {fword}"));
             }
         }
         Some(out)
@@ -1171,8 +1169,11 @@ impl Lib {
     }
 
     /// pdfium.py's `meta`: the document's /Info entry `tag` (its bytes, as
-    /// pdfium.py passed them, to the first NUL) as text, UTF-8.
-    pub fn meta(&self, data: &[u8], tag: &[u8]) -> Option<Vec<u8>> {
+    /// pdfium.py passed them, to the first NUL) as text, UTF-8; Some(None)
+    /// where PDFium gives no text at all (a length of 0, for a document
+    /// with no /Info dictionary), told apart from an empty text (2, its NUL
+    /// alone); None where the document doesn't load.
+    pub fn meta(&self, data: &[u8], tag: &[u8]) -> Option<Option<Vec<u8>>> {
         let tag = c_string(tag);
         let doc = self.doc(data)?;
         let get = self.raw.get_meta_text;
@@ -1180,9 +1181,12 @@ impl Lib {
         // as long as said.
         unsafe {
             let n = get(doc.handle, tag.as_ptr(), null_mut(), 0);
+            if n == 0 {
+                return Some(None);
+            }
             let mut out = vec![0u8; (n as usize).max(2)];
             get(doc.handle, tag.as_ptr(), out.as_mut_ptr() as *mut c_void, n);
-            Some(utf16le(&out[..(n as usize).saturating_sub(2)]))
+            Some(Some(utf16le(&out[..(n as usize).saturating_sub(2)])))
         }
     }
 

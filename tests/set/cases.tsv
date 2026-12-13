@@ -68,3 +68,5 @@ viewer-copies-by-reference	viewer	viewer-copies-by-reference.pdf
 # question whose answer the port from pdfium.py misreported.
 info-title-lone-surrogate	info	info-title-lone-surrogate.obj,info-title-lone-surrogate.tag
 links-xyz-short-fitr-reversed	annots	links-xyz-short-fitr-reversed.pdf
+info-not-a-dictionary	info	info-not-a-dictionary.obj,info-not-a-dictionary.tag
+attachments-string-filespec	attachments	attachments-string-filespec.pdf

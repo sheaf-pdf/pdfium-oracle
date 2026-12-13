@@ -371,7 +371,7 @@ lists them from the registry in `src/kinds.rs`.
 | `number`, `hex`, `literal`, `name` | `.word` | One token placed as an operand: the number PDFium reads (or `not-a-number`), the text a string shows, or whether a font name is found. |
 | `mediabox` | `.obj` [`.objects`] | Page 0's width and height with the `/MediaBox` given, or `no-page`. |
 | `kids` | `.obj` [`.objects`] | Page 0's width and height with the page tree's `/Kids` given, or `no-page`. |
-| `info` | `.obj` `.tag` [`.objects`] | The `/Info` entry `FPDF_GetMetaText` gives for the key (the tag's bytes to its first NUL, whatever their encoding), or `no-document`. |
+| `info` | `.obj` `.tag` [`.objects`] | The `/Info` entry `FPDF_GetMetaText` gives for the key (the tag's bytes to its first NUL, whatever their encoding), `text` and the text (`%` where it is empty); `no-text` where it gives no text at all, which it does for a document with no `/Info` dictionary; or `no-document`. |
 | `pages` | `.pdf` | `FPDF_GetPageCount`, then each page to two past it (the count taken at most 64, so up to 66 pages): width, height and quarter turns, or `null`. |
 | `avail` | `.pdf` [`.password`] | The file fed to `FPDFAvail_*` from its first 1,024 bytes, opened with the password's bytes (to its first NUL, whatever their encoding): linearization, what each stage took, and each page's availability. |
 | `spaces` | `.pdf` | Each 8x1 unfiltered image's component count, from its raw length. |
@@ -383,7 +383,7 @@ lists them from the registry in `src/kinds.rs`.
 | `annots-flatten-display`, `annots-flatten-print` | `.pdf` | `FPDFPage_Flatten`'s status, the annotations left, and each path in page space. |
 | `outlines` | `.pdf` | Each bookmark, depth first: depth, title, count, style, color, destination page and action. |
 | `labels` | `.pdf` | The page count, then each page's `FPDF_GetPageLabel`. |
-| `attachments` | `.pdf` | Each embedded file's name, description, subtype, relationship and data. |
+| `attachments` | `.pdf` | Each embedded file's name, description, subtype, relationship and data, or `unreadable`. A text PDFium gives none of (a description or relationship where the file specification is a string) is `null`, an empty one `%`. |
 | `viewer` | `.pdf` | `FPDF_VIEWERREF_*`'s print scaling, copies, duplex, page range and names, and the catalog's `/Lang`. |
 | `forms` | `.pdf` | Page 0's widgets under a form-fill environment: field type, flags, full name, and a text field's value. |
 | `forms-kind` | `.pdf` | `kind N`, as `FPDF_GetFormType` numbers the document's form. |
