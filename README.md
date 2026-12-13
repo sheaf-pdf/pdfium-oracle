@@ -376,11 +376,27 @@ lists them from the registry in `src/kinds.rs`.
 
 An answer writes numbers as C's `%.9g`, and bytes as one word: printable
 ASCII as it is, any other byte (and `%`) as `%XX`, nothing as `%`, and more
-than 64 bytes as `#LENGTH:FNV-1a`. Answers are those of pdfium.py, the
-Python oracle this tool replaces, byte for byte. Where pdfium.py recursed
+than 64 bytes as `#LENGTH:FNV-1a`. The tool was ported from pdfium.py, a
+Python oracle, and gave its answers byte for byte when it replaced it, the
+way it asked PDFium included. Where pdfium.py recursed
 (reading a saved file's objects, walking a form's fields), the tool stops
 where Python's recursion limit stopped it, at a depth of 1,000, with an
 error naming the case.
+
+## When an answer changes
+
+At the same PDFium build, an answer that differs from its record is
+presumed a regression in the tool. Resolving it includes checking the
+record itself, against what PDFium returns when the question is asked
+directly and what its source does at that build. A record can be wrong: the
+tool may have asked PDFium something other than the kind says, or reported
+its reply wrongly. Where the record was wrong, the fix keeps the new answer.
+
+Such a fix is a minor version while the tool is 0.x, and its release notes
+name every kind and case whose answer moves, and why. A consumer then
+records again at the same build, and judges its own code against the
+corrected answers. A patch version never changes an answer at the same
+build.
 
 ## In CI
 
