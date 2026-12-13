@@ -80,8 +80,8 @@ fn box_words(bbox: &[f64], matrix: &[f64]) -> Result<String> {
 }
 
 /// pdfium.py's `forms_ap`: each widget's `/AP /N` as the saved file has
-/// it, its `/BBox`, its `/Matrix` and its content read by `ap::record`;
-/// `idx N none` where PDFium made none.
+/// it (PDFium's, or the file's own), its `/BBox`, its `/Matrix` and its
+/// content read by `ap::record`; `idx N none` where there is none.
 pub fn forms_ap(saved: &Saved) -> Result<Vec<String>> {
     let objects = Objects::read(&saved.bytes)?;
     // References followed until a value; one that goes round stops the

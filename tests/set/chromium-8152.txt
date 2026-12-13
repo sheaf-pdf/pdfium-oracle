@@ -70,3 +70,5 @@ info-not-a-dictionary	no-text
 attachments-string-filespec	att 0 name plain.txt desc null sub % rel null data unreadable ; att 1 name b.txt desc % sub % rel % data hi
 geom-width-past-int	size 3e+09 300 rot 0 dev unasked
 geom-width-infinite	size inf 100 rot 0 dev unasked
+ap-font-restored-at-q	idx 0 bbox 0 0 100 20 matrix 1 0 0 1 0 0 paint none clip none color g 0 font % size 0 at 2 3 codes Hi
+ap-cap-join-past-int-and-byte	idx 0 bbox 0 0 100 20 matrix 1 0 0 1 0 0 paint stroke G 0 w 1 cap 0 join 0 dash none phase 0 m 0 0 l 10 10 stroke G 0 w 1 cap 255 join 44 dash none phase 0 m 0 0 l 5 5 tx none

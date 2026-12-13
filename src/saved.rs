@@ -357,6 +357,42 @@ fn stream_head(w: &[u8]) -> Option<usize> {
     (w.get(p) == Some(&b'\n')).then_some(p + 1)
 }
 
+/// A content stream's word as PDFium's parser reads one
+/// (CPDF_StreamParser::ParseNextElement, then FX_Number's GetFloat): a
+/// number where every byte is one of `0-9+-.`, else an operator (`1e1`,
+/// `inf` and `1_0` are operators to PDFium, never Python's float of them).
+/// A number with a `.` is the f32 nearest it; any other is an integer, its
+/// sign and digits, 0 where a uint32 (unsigned) or a C int (signed) can't
+/// hold it, then the f32 nearest that. A number Python's float refuses
+/// (`1.2.3`, `--5`), which PDFium reads in ways the tool doesn't follow, is
+/// refused.
+fn content_word(w: &[u8]) -> Result<Value> {
+    if !w.iter().all(|c| c.is_ascii_digit() || b"+-.".contains(c)) {
+        return Ok(Value::Op(w.to_vec()));
+    }
+    let text = std::str::from_utf8(w).expect("ASCII");
+    let refused = || anyhow!("a content number {text:?} the tool can't read as PDFium does");
+    number(w).ok_or_else(refused)?;
+    let x: f32 = if w.contains(&b'.') {
+        text.parse().map_err(|_| refused())?
+    } else {
+        let (signed, negative, digits) = match w[0] {
+            b'+' => (true, false, &w[1..]),
+            b'-' => (true, true, &w[1..]),
+            _ => (false, false, w),
+        };
+        let value = digits.iter().try_fold(0u32, |v, d| v.checked_mul(10)?.checked_add((d - b'0') as u32));
+        let value = value.unwrap_or(0);
+        let limit = if negative { 1 << 31 } else { i32::MAX as u32 };
+        match (signed && value > limit, negative) {
+            (true, _) => 0.0,
+            (false, true) => -(value as i64) as f32,
+            (false, false) => value as f32,
+        }
+    };
+    Ok(Value::Num(x as f64))
+}
+
 /// A content stream's operands and operators in order: numbers, names,
 /// strings, arrays, operators as `Value::Op`.
 pub fn content_tokens(data: &[u8]) -> Result<Vec<Value>> {
@@ -394,10 +430,7 @@ pub fn content_tokens(data: &[u8]) -> Result<Vec<Value>> {
                 if w.is_empty() {
                     bail!("{:?} in a content stream", data[i] as char);
                 }
-                out.push(match number(w) {
-                    Some(n) => Value::Num(n),
-                    None => Value::Op(w.to_vec()),
-                });
+                out.push(content_word(w)?);
                 i = j;
             }
         }
@@ -423,6 +456,48 @@ pub mod tests {
     /// `f` run on a thread with the stack the tool's own thread has.
     pub fn on_the_tools_stack(f: impl FnOnce() + Send + 'static) {
         std::thread::Builder::new().stack_size(crate::STACK).spawn(f).unwrap().join().unwrap();
+    }
+
+    /// Each word as PDFium's content parser reads it, as a direct call of
+    /// chromium/8152 gave it (FPDFPathSegment_GetPoint): a word of other
+    /// bytes than `0-9+-.` an operator, an integer past its type 0.
+    #[test]
+    fn content_words_are_read_as_pdfium_reads_them() {
+        let num = |w: &str| match content_word(w.as_bytes()).unwrap() {
+            Value::Num(n) => n,
+            v => panic!("{w}: {v:?}"),
+        };
+        for (word, want) in [
+            ("10", 10.0),
+            ("-.5", -0.5),
+            ("+.5", 0.5),
+            ("5.", 5.0),
+            ("007", 7.0),
+            ("1.2", 1.2f32 as f64),
+            ("16777217", 16777216.0),
+            ("4294967295", 4294967296.0),
+            ("2147483648", 2147483648.0),
+            ("5000000000", 0.0),
+            ("+3000000000", 0.0),
+            ("-2147483649", 0.0),
+            ("-2147483648", -2147483648.0),
+            ("+2147483647", 2147483648.0),
+        ] {
+            let got = num(word);
+            assert!(got == want, "{word}: {got} for {want}");
+        }
+        // An integer's -0 is 0, as PDFium's int holds it; a real's keeps its
+        // sign.
+        assert!(num("-0").is_sign_positive());
+        assert!(num("-0.0").is_sign_negative());
+        assert_eq!(num("1000000000000000000000000000000000000000000000.0"), f64::INFINITY);
+        for word in ["1e1", "inf", "nan", "Infinity", "1_0", "Tf", "J"] {
+            assert!(matches!(content_word(word.as_bytes()).unwrap(), Value::Op(_)), "{word}");
+        }
+        for word in ["1.2.3", "--5", "5-", "+", "."] {
+            let e = content_word(word.as_bytes()).unwrap_err().to_string();
+            assert!(e.contains("can't read as PDFium does"), "{word}: {e}");
+        }
     }
 
     #[test]

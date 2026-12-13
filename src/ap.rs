@@ -1,14 +1,18 @@
-//! A made appearance's content as the record's words: from `paint` on
-//! for `forms-ap`, as pdfium.py's `ap_record` writes them, and from `items`
-//! on for `forms-ap-all`, as its `ap_items` writes them.
+//! An appearance's content as the record's words: from `paint` on for
+//! `forms-ap`, as pdfium.py's `ap_record` writes them, and from `items` on
+//! for `forms-ap-all`, as its `ap_items` writes them; each read as PDFium
+//! reads it, where pdfium.py read it otherwise (`saved::content_tokens`'
+//! numbers, `Q`'s text font and size, a line cap's and join's byte).
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 use crate::fmt::{IDENTITY, Matrix, esc, f32, mat_apply, mat_mul, num};
 use crate::saved::{Value, content_tokens};
 
 type Color = (Vec<u8>, Vec<f64>);
 
+/// The graphics state `q` saves and `Q` restores, the text font and size
+/// among it (PDFium's CPDF_AllStates).
 #[derive(Clone)]
 struct State {
     fill: Color,
@@ -17,6 +21,8 @@ struct State {
     dash: (Vec<f64>, f64),
     cap: String,
     join: String,
+    font: Option<Vec<u8>>,
+    size: Option<f64>,
 }
 
 fn color_count(op: &[u8]) -> Option<usize> {
@@ -47,14 +53,15 @@ fn paint_kind(op: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Python's `str(int(x))` of a float: toward zero, every digit, refusing
-/// NaN and infinity.
-fn int(x: f64) -> Result<String> {
-    if !x.is_finite() {
-        bail!("cannot convert float {x} to integer");
-    }
-    let t = x.trunc();
-    Ok(if t == 0.0 { "0".into() } else { format!("{t:.0}") })
+/// A line cap or join as PDFium holds one, from its operand's number
+/// (CPDF_StreamContentParser::GetInteger, then the `uint8_t` its LineCap
+/// and LineJoin are): toward zero, its low eight bits; 0 where a C int
+/// can't hold it. So `3000000000 J` is a cap of 0 and `-1 J` one of 255,
+/// as FPDFPageObj_GetLineCap gives them, where Python's `int` gave every
+/// digit.
+fn line_style(x: f64) -> String {
+    let held = if (-2147483648.0..2147483648.0).contains(&x) { x.trunc() as i32 as u8 } else { 0 };
+    held.to_string()
 }
 
 fn text(op: &[u8]) -> &str {
@@ -79,6 +86,8 @@ pub fn record(content: &[u8]) -> Result<String> {
         dash: (Vec::new(), 0.0),
         cap: "0".into(),
         join: "0".into(),
+        font: None,
+        size: None,
     };
     let mut saved: Vec<State> = Vec::new();
     // Each segment's operator and its numbers.
@@ -88,7 +97,6 @@ pub fn record(content: &[u8]) -> Result<String> {
         (Vec::new(), Vec::new(), Vec::new());
     let mut clip: Option<Vec<f64>> = None;
     let (mut tx, mut in_tx, mut in_bt, mut pending_clip) = (false, false, false, false);
-    let (mut font, mut size): (Option<Vec<u8>>, Option<f64>) = (None, None);
     let (mut x, mut y) = (0f64, 0f64);
 
     let nums = |operands: &[Value], count: usize| -> Result<Vec<f64>> {
@@ -130,9 +138,9 @@ pub fn record(content: &[u8]) -> Result<String> {
         } else if op == b"w" {
             state.w = nums(&operands, 1)?[0];
         } else if op == b"J" {
-            state.cap = int(nums(&operands, 1)?[0])?;
+            state.cap = line_style(nums(&operands, 1)?[0]);
         } else if op == b"j" {
-            state.join = int(nums(&operands, 1)?[0])?;
+            state.join = line_style(nums(&operands, 1)?[0]);
         } else if op == b"d" {
             let (Some(Value::Array(dash)), Some(Value::Num(phase)), 2) =
                 (operands.first(), operands.get(1), operands.len())
@@ -229,7 +237,7 @@ pub fn record(content: &[u8]) -> Result<String> {
             else {
                 return Err(fail("`Tf` wants a name and a number"));
             };
-            (font, size) = (Some(name.clone()), Some(f32(*s)?));
+            (state.font, state.size) = (Some(name.clone()), Some(f32(*s)?));
         } else if op == b"Tj" {
             let (true, Some(Value::Str(codes)), 1) = (in_bt, operands.first(), operands.len()) else {
                 return Err(fail("`Tj` outside a text object, or with no string"));
@@ -237,13 +245,14 @@ pub fn record(content: &[u8]) -> Result<String> {
             if !colors.contains(&state.fill) {
                 colors.push(state.fill.clone());
             }
-            // A `Tj` before any `Tf`, which PDFium writes for a box with no
-            // room, is shown in no font: `%`, the empty word, at size 0.
-            // Python's `size or 0.0` takes -0.0 for 0.0 too.
-            let shown_size = size.filter(|s| *s != 0.0).unwrap_or(0.0);
+            // A `Tj` before any `Tf` (or after the `Q` that undoes it),
+            // which PDFium writes for a box with no room, is shown in no
+            // font: `%`, the empty word, at size 0. Python's `size or 0.0`
+            // takes -0.0 for 0.0 too.
+            let shown_size = state.size.filter(|s| *s != 0.0).unwrap_or(0.0);
             runs.push(format!(
                 "font {} size {} at {} {} codes {}",
-                esc(font.as_deref().unwrap_or(b"")),
+                esc(state.font.as_deref().unwrap_or(b"")),
                 num(shown_size),
                 num(x),
                 num(y),
@@ -430,9 +439,9 @@ pub fn items(content: &[u8]) -> Result<String> {
         } else if op == b"w" {
             state.w = nums(&operands, 1)?[0];
         } else if op == b"J" {
-            state.cap = int(nums(&operands, 1)?[0])?;
+            state.cap = line_style(nums(&operands, 1)?[0]);
         } else if op == b"j" {
-            state.join = int(nums(&operands, 1)?[0])?;
+            state.join = line_style(nums(&operands, 1)?[0]);
         } else if op == b"d" {
             let (Some(Value::Array(dash)), Some(Value::Num(phase)), 2) =
                 (operands.first(), operands.get(1), operands.len())
@@ -576,4 +585,59 @@ pub fn items(content: &[u8]) -> Result<String> {
     }
     words.extend(items);
     Ok(words.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A cap or join as FPDFPageObj_GetLineCap and _GetLineJoin gave it in
+    /// a direct call of chromium/8152, for the same operand.
+    #[test]
+    fn a_line_style_is_the_one_pdfium_holds() {
+        for (word, want) in [
+            ("0", "0"),
+            ("2", "2"),
+            ("1.7", "1"),
+            ("-0.5", "0"),
+            ("-0.9", "0"),
+            ("-1.9", "255"),
+            ("-1", "255"),
+            ("255.9", "255"),
+            ("256", "0"),
+            ("300", "44"),
+            ("16777217", "0"),
+            ("2147483520", "128"),
+            ("2147483583", "128"),
+            ("2147483584", "0"),
+            ("2147483647", "0"),
+            ("+2147483647", "0"),
+            ("-2147483520", "128"),
+            ("-2147483647", "0"),
+            ("-2147483648", "0"),
+            ("-2147483649", "0"),
+            ("3000000000", "0"),
+            ("3000000000.5", "0"),
+            ("4294967295", "0"),
+            ("4294967296", "0"),
+            ("99999999999", "0"),
+        ] {
+            let content = format!("{word} J {word} j 0 0 m 1 1 l S");
+            let stroke = format!("stroke G 0 w 1 cap {want} join {want} dash none phase 0 m 0 0 l 1 1");
+            assert_eq!(record(content.as_bytes()).unwrap(), format!("paint {stroke} tx none"), "{word}");
+            assert_eq!(items(content.as_bytes()).unwrap(), format!("items {stroke}"), "{word}");
+        }
+    }
+
+    /// `Q` restores the text font and size `q` saved, with the rest of the
+    /// graphics state: a `Tj` after it is shown in no font, as PDFium draws
+    /// no text for one.
+    #[test]
+    fn q_saves_the_font() {
+        let content = b"/Tx BMC q BT /Helv 5 Tf ET Q BT 0 g 2 3 Td (Hi) Tj ET EMC";
+        assert_eq!(record(content).unwrap(), "paint none clip none color g 0 font % size 0 at 2 3 codes Hi");
+        assert_eq!(items(content).unwrap(), "items tx[ text g 0 font % size 0 at 2 3 codes Hi ]tx");
+        let kept = b"/Tx BMC BT /Helv 5 Tf ET BT 0 g 2 3 Td (Hi) Tj ET EMC";
+        assert_eq!(record(kept).unwrap(), "paint none clip none color g 0 font Helv size 5 at 2 3 codes Hi");
+    }
 }

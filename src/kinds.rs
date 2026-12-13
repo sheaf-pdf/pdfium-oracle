@@ -181,7 +181,8 @@ pub static KINDS: &[Kind] = &[
     Kind {
         name: "forms-ap",
         inputs: PDF,
-        answer: "each widget's made /AP /N from the saved file: bbox, matrix, paint, clip and text",
+        answer: "each widget's /AP /N (PDFium's, or the file's own) from the saved file: bbox, matrix, paint, clip \
+                 and text",
         ask: forms_ap,
     },
     Kind {

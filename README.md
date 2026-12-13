@@ -387,8 +387,8 @@ lists them from the registry in `src/kinds.rs`.
 | `viewer` | `.pdf` | `FPDF_VIEWERREF_*`'s print scaling, copies, duplex, page range and names, and the catalog's `/Lang`. |
 | `forms` | `.pdf` | Page 0's widgets under a form-fill environment: field type, flags, full name, and a text field's value. |
 | `forms-kind` | `.pdf` | `kind N`, as `FPDF_GetFormType` numbers the document's form. |
-| `forms-ap` | `.pdf` | The normal appearance PDFium makes for each text widget that has none, read back from the file `FPDF_SaveAsCopy` writes: `/BBox`, `/Matrix`, each path painted, the clip, and each `Tj` with its font, size, origin and codes. |
-| `forms-ap-all` | `.pdf` | Each widget's `/AS` and every `/N`, `/D` and `/R` appearance (by state where there are states) from the saved file, item by item. |
+| `forms-ap` | `.pdf` | Each widget's normal appearance (`/AP /N`), read back from the file `FPDF_SaveAsCopy` writes: the one PDFium made for a widget that had none, and the file's own for one that had it. `/BBox`, `/Matrix`, each path painted, the clip, and each `Tj` with its font, size, origin and codes; `idx N none` where there is none. The content is read as PDFium's parser reads it: a word of `0-9+-.` alone is a number (an integer past its C type 0), any other an operator; `Q` restores the font and size with the rest; a line cap or join is the one PDFium holds, the number's low eight bits (0 past a C `int`). |
+| `forms-ap-all` | `.pdf` | Each widget's `/AS` and every `/N`, `/D` and `/R` appearance (by state where there are states) from the saved file, item by item, the content read as `forms-ap` reads it. |
 | `forms-press` | `.pdf` `.press` | Each widget's `/AS` and each field's `/V` in the file saved after the widgets listed are pressed in turn with the pointer. An index a C `int` can't hold is refused. |
 | `fax` | `.dict` `.fax` | A `/CCITTFaxDecode` image asked three ways: `xobject`, its decoded bitmap; `drawn`, the page drawn at its size (at most 2^25 pixels, and a width and height a C `int` holds); and `inline`, where PDFium ends it as an inline image, its bitmap, and the paths drawn after it. |
 

@@ -72,3 +72,5 @@ info-not-a-dictionary	info	info-not-a-dictionary.obj,info-not-a-dictionary.tag
 attachments-string-filespec	attachments	attachments-string-filespec.pdf
 geom-width-past-int	gfx-geom	geom-width-past-int.pdf
 geom-width-infinite	gfx-geom	geom-width-infinite.pdf
+ap-font-restored-at-q	forms-ap	ap-font-restored-at-q.pdf
+ap-cap-join-past-int-and-byte	forms-ap	ap-cap-join-past-int-and-byte.pdf
