@@ -25,10 +25,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.92
       - run: rustup default stable
       - uses: extractions/setup-just@v4
-      # The pinned build, its SHA-256 checked against the lock and its
+      # The pinned build, its SHA-256s checked against the lock and its
       # provenance verified by gh, which the token lets read it. The token
       # is this step's alone: no later step, and no process that binds
-      # PDFium, has it.
+      # PDFium, has it. Whether github.token under `contents: read` is
+      # enough for `gh attestation verify` hasn't been tested (the
+      # repository had no remote when this was written); where it isn't,
+      # fetch says why, and the build is still held to the lock.
       - name: Fetch the pinned PDFium
         run: just pdfium
         env:

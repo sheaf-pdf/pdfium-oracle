@@ -1,8 +1,9 @@
 //! The tool as a consumer runs it. The live tests ask the oracle's own set
 //! (tests/set: cases of every kind, copied with their answers from
 //! pdf-lint's and ccitt's sets) of the pinned PDFium, where it is fetched
-//! (`just pdfium`) or `$PDFIUM_ORACLE_LIB` names one, and are skipped where
-//! neither is; the others need no library.
+//! (`just pdfium`) or `$PDFIUM_ORACLE_LIB` names a library a build fetched
+//! there has, and are skipped where neither is; the others need no
+//! library.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

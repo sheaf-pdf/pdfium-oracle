@@ -345,6 +345,18 @@ impl Attestation {
         }
     }
 
+    /// Why it leaves the archive unverified, as a refusal says it.
+    fn unverified(&self, repository: &str) -> String {
+        match self {
+            Attestation::Verified(_) => String::new(),
+            Attestation::CantCheck(why) => format!("its attestation wasn't checked ({why})"),
+            Attestation::Failed { .. } => {
+                let report = self.report(repository);
+                format!("its attestation didn't verify: {}", report.strip_prefix("attestation: ").unwrap_or(&report))
+            }
+        }
+    }
+
     /// The line, and gh's stderr under it where it failed.
     fn report(&self, repository: &str) -> String {
         let mut out = self.line(repository);
@@ -691,7 +703,7 @@ impl Cache<'_> {
             if locked.is_some() {
                 eprintln!("chromium/{build}: {report}\n  (the locked build is held to the lock's SHA-256s alone)");
             } else {
-                unchecked.push(report.strip_prefix("attestation: ").unwrap_or(&report).to_string());
+                unchecked.push(attestation.unverified(&repository));
             }
         }
         if !unchecked.is_empty() {

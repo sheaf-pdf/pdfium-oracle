@@ -17,14 +17,24 @@ depends on none of the code it checks.
 
 ## Install
 
+The repository isn't public yet. From a clone, or a checkout of a tag:
+
 ```sh
-cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.0
+cargo install --locked --path .
+cargo install --locked --git file:///path/to/pdfium-oracle --tag v0.1.1
+```
+
+Once it is public:
+
+```sh
+cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.1
 ```
 
 It needs Rust 1.92 or later. `cases` runs `python3` for sets whose
-generator is a `cases.py`. `fetch` runs `curl` and `tar`, and `gh` to verify
-attestations where it can. Builds are fetched for Linux x86_64 alone; on
-other platforms, name a library with `--lib`.
+generator is a `cases.py`. `fetch` runs `curl`, and `gh` to verify
+attestations where it can (2.49 or later). Builds are fetched for Linux
+x86_64 alone; on other platforms, name a library and its headers with
+`--lib` and `--headers`.
 
 ## Quick start
 
@@ -33,9 +43,13 @@ A consumer keeps `pdfium-oracle.toml` and `pdfium-oracle.lock` at its root
 
 ```console
 $ pdfium-oracle fetch                 # the locked build, into target/pdfium-8152/
-chromium/8152: pdfium-linux-x64.tgz, SHA-256 384ab5c51882408a143a21f9c14dcd2caf1f75280ae41c554d0489b46c3dba9f (the lock's SHA-256)
-  attestation: verified
-  compatible: 462 symbols exported, 212 declarations as the baseline's
+fetching https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8152/pdfium-linux-x64.tgz
+chromium/8152: pdfium-linux-x64.tgz of bblanchon/pdfium-binaries
+  archive SHA-256 384ab5c51882408a143a21f9c14dcd2caf1f75280ae41c554d0489b46c3dba9f: the lock's sha256
+  attestation: verified by gh 2.83.0
+  args.gn: no pdf_enable_rust_jpeg
+  library SHA-256 66e304f9bdcbab0ffcf20f50bd045ff64741f868c035c14fe717d9f59e628dae: the lock's library_sha256
+  compatible: 462 symbols exported, 217 declarations as the baseline's
 /home/me/project/target/pdfium-8152/lib/libpdfium.so
 
 $ pdfium-oracle check                 # every answer against the record
@@ -45,30 +59,32 @@ crates/pdf-tokenizer/tests/pdfium: 73 cases, 0 answered otherwise than recorded
 $ pdfium-oracle cases                 # every generator against its cases, and the pins
 crates/pdf-tokenizer/tests/pdfium: 73 cases, as cases.py writes them
 …
+pins: 474 files read, every pin chromium/8152
 ```
 
 ## Commands
 
-Each command reads `./pdfium-oracle.toml`, or the config `--config` names,
-and the lock beside it.
+Each command but `kinds` and `compat` reads `./pdfium-oracle.toml`, or the
+config `--config` names, and the lock beside it.
 
 | Command | What it does |
 |---|---|
 | `run` | Prints each case's answer: `# SET`, then `name<TAB>answer` a line. |
 | `check` | Holds each answer to the set's `chromium-N.txt`, word by word with numbers compared as `f32`s (pdfium.py's `words_agree`). It lists each answer that moved, each case with no recorded answer, and each recorded answer with no case. It also reports, without failing, each answer that agrees but isn't byte-identical. With a build named (`--build`, or the lock's), the record must be at that build, and a case `chromium-N.differs` lists may give the answer listed there. |
-| `record` | Writes each set's answers as `chromium-N.txt`, N the build bound, in place of any other. A case `chromium-N.differs` lists keeps its answer recorded before. |
-| `ask KIND FILE...` | Answers one question with no case file. Each file is `EXT=PATH`, or a path whose extension names its input. |
-| `cases [--write]` | Runs each set's generator into a folder of its own, and holds what it writes to the set's `cases/` and `cases.tsv`; then runs the pin check. With `--write`, writes the cases into the set instead. Names must be unique, and unique ignoring case. |
+| `record` | Writes each set's answers as `chromium-N.txt`, N the build bound, in place of any other. A case `chromium-N.differs` lists keeps its answer recorded before. A new record is headed `# PDFium's answer for each case, as chromium/N gives it (pdfium-oracle record)`; recording again at the same build keeps the file's own header line (pdfium.py's, say), so that a record that moved no answer changes no file. |
+| `ask KIND FILE...` | Answers one question with no case file. KIND is one `kinds` lists; each FILE is `EXT=PATH`, or a path whose extension names its input (`.pdf`, `.obj`, ...). |
+| `cases [--write]` | Runs each set's generator into a folder of its own, and holds what it writes to the set's `cases/` and `cases.tsv`; then runs the pin check and prints its line. With `--write`, writes the cases into the set instead: a `cases/` or `cases.tsv` that is a link, or a `cases/` holding anything but regular files, is refused before anything is written, and only the regular files directly in `cases/` are removed. Names must be unique, and unique ignoring case. |
 | `pins` | Checks that every `as of chromium/N` in the files the config names agrees with the locked build, that each `named` group of files says it, and that each set is recorded at it. |
 | `fetch` | Fetches a build into the cache, verifies it, and prints its library's path (see [Builds](#builds)). |
-| `cmyk-lut` | Holds a Rust table of PDFium's 9x9x9x9 unprofiled DeviceCMYK grid to what PDFium draws (`--print` prints the table). |
+| `cmyk-lut` | Holds a Rust table of PDFium's 9x9x9x9 unprofiled DeviceCMYK grid to what PDFium draws: the config's `[cmyk-lut] table`, or `--table FILE`. `--print` prints the table instead. |
 | `kinds` | Lists every kind of question, with its input files and its answer. |
-| `compat LIB` | Checks that a library is one the tool can bind (see [Compatibility](#compatibility)). |
+| `compat LIB [--include DIR]` | Checks that a library is one the tool can bind, its symbols and, with its headers, their declarations (see [Compatibility](#compatibility)). |
 
 `run`, `check` and `record` take sets' folders as arguments, or the
 config's sets, chosen with `--set NAME` (a set's path, or a component of
 it). `run` and `check` take `--case GLOB` to ask only the cases whose names
-match.
+match. A `--set` or `--case` that chooses nothing is an error, said before
+PDFium is bound.
 
 ```console
 $ pdfium-oracle run --set pdf-fonts --case 'program-cff-*'
@@ -89,33 +105,87 @@ takes the first of these:
 3. `$PDFIUM_ORACLE_LIB`: that library.
 4. The lock's build, fetched if it isn't there.
 
+A library named by `--lib` or `$PDFIUM_ORACLE_LIB` is taken by its absolute
+path (a bare name is the file in the working folder, never one the loader's
+search finds), and must be one of two:
+
+- **A verified cached build's library**, by its SHA-256: that build's
+  headers are its headers.
+- **One whose headers `--headers DIR` names**, its build's `include/`.
+
+Any other is refused: a library whose ABI isn't checked isn't bound, and no
+flag overrides that. Named so, a library binds with no build known: `check`
+then holds each answer to the record without checking that the record is at
+the library's build (and without `chromium-N.differs`), and `record` needs
+`--build N` to say which build the answers are, refusing before PDFium is
+bound without it.
+
 `check --build N` compares build N's answers with the record. That is a bump
 preview: every moved answer is listed, along with the line saying the
 record is at another build. `record --build N` writes `chromium-N.txt`.
 
+### Fetching
+
 `fetch [--build N | --latest]` downloads pdfium-binaries'
 `pdfium-linux-x64.tgz` for the build (the lock's by default) into
 `<cache>/pdfium-N/`. The cache is `target/` under the config's root, or
-`--cache DIR`. The download is verified before anything in it is used:
+`--cache DIR`. curl is held to HTTPS, redirects included. The download is
+verified before anything in it is used:
 
 - **SHA-256:** against the lock, for the locked build. For any other build,
-  against the release asset's `digest` from GitHub's API. A release without
-  one is refused unless `--allow-unverified` is given.
+  against the release asset's `digest` from GitHub's API.
 - **Attestation:** `gh attestation verify ARCHIVE --repo
-  bblanchon/pdfium-binaries` runs where `gh` has that command and a login or
-  `GH_TOKEN`. Otherwise the tool warns that the build was checked by its
-  SHA-256 alone.
+  bblanchon/pdfium-binaries`, where `gh` is 2.49 or later and has a login or
+  `GH_TOKEN`. Where it fails, gh's exit code and stderr are printed, and the
+  failure told apart: not attested, an authentication error, a network
+  error, or another.
+- **Unpacking:** in Rust, into a fresh folder in the cache. Only regular
+  files and folders at plain relative paths are taken; a link, a device, a
+  path with `..` or from the root, or a file twice refuses the archive.
 - **`args.gn`:** a build with `pdf_enable_rust_jpeg = true` is refused, so
   that inline JPEG images end where libjpeg-turbo ends them.
+- **Library:** its SHA-256, which for the locked build must be the lock's
+  `library_sha256`.
 - **Compatibility:** see below.
 
-The result is recorded in `pdfium-N/.verified`: the archive's and the
-library's SHA-256, how each was checked, and the compatibility check's
-result. A build in the cache isn't downloaded again. Every use checks its
-library against the recorded SHA-256, and runs the compatibility check
-again if the recorded result was made against another baseline.
-`fetch --list` lists recent releases, newest first, and marks the locked
-build and each fetched one with its check's result:
+The locked build needs only the lock's SHA-256s, as the lock is reviewed
+with the repository: where gh can't verify its attestation, the tool says
+so and goes on. **Any other build** (`--build N` other than the lock's, or
+`--latest`) is fetched only where its release gives a digest the archive
+matches **and** gh verifies its attestation. Otherwise it is refused unless
+`--allow-unverified` is given, which covers both: a release with no digest,
+and an attestation gh doesn't verify or can't check.
+
+The unpacked folder is verified, its record written into it as a new file,
+and the folder then renamed into place. The record, `pdfium-N/.verified`,
+says what was checked and what wasn't: the archive's and the library's
+SHA-256, what each was held to, whether the attestation was verified,
+whether `--allow-unverified` let it past, and the compatibility check's
+result. The tool never removes a folder it didn't make.
+
+### The cache, at every use
+
+A build in the cache isn't downloaded again, and its record isn't trusted
+for itself. At every use:
+
+- **The locked build:** its library must hash to the lock's
+  `library_sha256`, whatever its record says. A folder with no record (or
+  one from an older version, or a record naming another build) whose
+  library does is **adopted**: its record is written, and nothing else in it
+  touched. One whose library doesn't is refused and left as it is, with how
+  to move it aside. This makes a folder another tool fetched (pdf-lint's
+  `target/pdfium-8152`, say) usable offline.
+- **Any other build:** its record must be this version's, and name the
+  build, repository and archive asked for; its library must hash to the
+  record's SHA-256; the record's archive SHA-256 must be the digest the
+  release gives now (a mismatch is refused outright); and the record must
+  say the attestation was verified. Short of that, `--allow-unverified`
+  binds it, saying what wasn't checked.
+
+The compatibility check runs again where the recorded result was made
+against another baseline. `fetch --list` lists recent releases, newest
+first (`--count`, at most 100), and marks the locked build and each fetched
+one with its check's result:
 
 ```console
 $ pdfium-oracle fetch --list --count 4
@@ -125,10 +195,23 @@ chromium/8179  2026-11-23
 chromium/8165  2026-11-16
 ```
 
-**No GitHub token reaches the process that loads PDFium.** If `GH_TOKEN` or
-`GITHUB_TOKEN` is set when a command is about to bind the library, the tool
-first fetches and verifies (which `gh` may need the token for). It then
-runs itself again with both removed, and binds PDFium there.
+### Binding
+
+**The process that binds PDFium has an allowlisted environment alone.** The
+library is found, fetched and checked with the caller's environment (which
+`gh` may need a token from). The tool then runs itself again with `PATH`,
+`HOME`, `TMPDIR`, `LANG`, `LC_*`, `TERM` and `PDFIUM_ORACLE_*` alone, the
+library's path, SHA-256 and headers passed as arguments, and binds PDFium
+there. Every generator `cases` runs gets the same environment. So no token
+(`GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, a cloud credential) nor
+loader setting (`LD_PRELOAD`) reaches PDFium or a generator. gh's own
+credentials on disk (`~/.config/gh/hosts.yml`) stay readable by the user's
+processes, these among them.
+
+**What is checked is what is loaded.** In the process that binds it, the
+tool opens the library once, hashes it and runs the compatibility check on
+the bytes it read, and loads the library through that open file. A check
+made before the tool ran itself again isn't trusted.
 
 ## Compatibility
 
@@ -145,16 +228,22 @@ flag to override it:
 - **Declarations:** the build's `include/*.h`, with comments dropped and
   spacing normalised, against `compat/declarations.txt`. That baseline,
   written from chromium/8152's headers by `pdfium-oracle compat --baseline
-  INCLUDE`, holds 212 declarations: each function the tool calls, each
+  INCLUDE`, holds 217 declarations: each function the tool calls, each
   structure and callback type it fills or reads (`FPDF_FORMFILLINFO`,
   `IPDF_JSPLATFORM`, `FX_FILEAVAIL`, `FX_DOWNLOADHINTS`, `FPDF_FILEACCESS`,
   `FPDF_FILEWRITE`, `FS_MATRIX`, `FS_RECTF`, `TimerCallback` and others),
-  the scalar and handle types they take, and the constants answers are
-  read by.
+  the scalar and handle types they take, the calling-convention and export
+  macros every declaration is made with (`FPDF_CALLCONV`, `FPDF_EXPORT`),
+  and each `#define` constant the tool passes or reads an answer by
+  (`FLAT_*`, `FPDF_ANNOT_*`, `FPDF_FORMFIELD_*`, `PDF_DATA_*` and others).
+  Comments are dropped, so the contracts the headers state only in comments
+  (a buffer's length in bytes or in characters, say) aren't checked.
 
-`fetch` runs the check, and every command runs it again where no result is
-recorded. For a library named by path, the check reads the headers in its
-`../../include` where they exist, and its symbols alone where they don't.
+The headers are the library's own: a fetched build's `include/`, or those
+`--headers` names (see [Builds](#builds)). `fetch` runs the check and
+records it; the process that binds a library runs it again, on the bytes it
+loads. `compat LIB` checks its symbols alone, unless `--include DIR` names
+its headers.
 
 The supported builds are those that pass. In practice that is the releases
 from about the one pdfium-render's pinned feature was generated for
@@ -198,6 +287,19 @@ named = [["crates/pdf-fonts/README.md"], ["crates/pdfs/README.md"]]
 table = "crates/pdf-color/src/cmyk_lut.rs"
 ```
 
+A config's paths (sets, globs, the table) are relative, with no `..`, and
+a set's folder must stay under the root once links are followed. A glob
+with a wildcard is matched by walking from its literal folders: the walk
+never enters a folder named `target` or `.git`, nor one `exclude` matches,
+nor follows a link. A glob with no wildcard names its file.
+
+```toml
+[pins]
+check = ["*.md", "**/*.rs"]
+# Files left out, and folders not walked (a history keeps old builds).
+exclude = ["CHANGELOG.md", "vendor"]
+```
+
 `pdfium-oracle.lock`, beside it:
 
 ```toml
@@ -207,7 +309,13 @@ repository = "bblanchon/pdfium-binaries"
 [archive.linux-x64]
 name = "pdfium-linux-x64.tgz"
 sha256 = "384ab5c51882408a143a21f9c14dcd2caf1f75280ae41c554d0489b46c3dba9f"
+library_sha256 = "66e304f9bdcbab0ffcf20f50bd045ff64741f868c035c14fe717d9f59e628dae"
 ```
+
+`sha256` is the archive's; `library_sha256` is its `lib/libpdfium.so`'s,
+which the locked build's library is held to at every use. A lock without
+it binds nothing: `fetch` says the SHA-256 to add. `name` is a plain file
+name.
 
 [examples/pdf-lint](examples/pdf-lint) and [examples/ccitt](examples/ccitt)
 hold each repository's full config and lock.
@@ -245,14 +353,14 @@ lists them from the registry in `src/kinds.rs`.
 | `number`, `hex`, `literal`, `name` | `.word` | One token placed as an operand: the number PDFium reads (or `not-a-number`), the text a string shows, or whether a font name is found. |
 | `mediabox` | `.obj` [`.objects`] | Page 0's width and height with the `/MediaBox` given, or `no-page`. |
 | `kids` | `.obj` [`.objects`] | Page 0's width and height with the page tree's `/Kids` given, or `no-page`. |
-| `info` | `.obj` `.tag` [`.objects`] | The `/Info` entry `FPDF_GetMetaText` gives for the key, or `no-document`. |
-| `pages` | `.pdf` | `FPDF_GetPageCount`, then each page to two past it (at most 64): width, height and quarter turns, or `null`. |
-| `avail` | `.pdf` [`.password`] | The file fed to `FPDFAvail_*` from its first 1,024 bytes: linearization, what each stage took, and each page's availability. |
+| `info` | `.obj` `.tag` [`.objects`] | The `/Info` entry `FPDF_GetMetaText` gives for the key (the tag's bytes to its first NUL, whatever their encoding), or `no-document`. |
+| `pages` | `.pdf` | `FPDF_GetPageCount`, then each page to two past it (the count taken at most 64, so up to 66 pages): width, height and quarter turns, or `null`. |
+| `avail` | `.pdf` [`.password`] | The file fed to `FPDFAvail_*` from its first 1,024 bytes, opened with the password's bytes (to its first NUL, whatever their encoding): linearization, what each stage took, and each page's availability. |
 | `spaces` | `.pdf` | Each 8x1 unfiltered image's component count, from its raw length. |
 | `fonts`, `fonts-heights`, `fonts-boxes`, `fonts-embedded` | `.pdf` | The text page's characters and origins; with `-heights`, the first's loose box; with `-boxes`, each one's box and loose box; with `-embedded`, whether the first text object's font draws in the embedded program (`FPDFFont_GetIsEmbedded`). |
 | `gfx-geom` | `.pdf` | Page 0's view size, quarter turns, and `FPDF_PageToDevice` at four points. |
 | `gfx` | `.pdf` | Page 0's leaf objects in page space, forms walked: stroke styles and dashes, image quads, text render modes, top-level clip paths, and marked-content stacks. Then each non-generated character's origin. |
-| `gfx-text` | `.pdf` [`.queries`] | The text page's reading-order characters (generated line breaks, soft hyphens), `FPDFText_CountRects`, and each query's `FPDFText_FindStart` matches as logical indices. |
+| `gfx-text` | `.pdf` [`.queries`] | The text page's reading-order characters (generated line breaks, soft hyphens), `FPDFText_CountRects`, and each query's `FPDFText_FindStart` matches as logical indices. A query that is empty or starts with NUL (which PDFium matches without end), or that matches more than 65,536 times, is refused. |
 | `annots` | `.pdf` | Page 0's annotations: subtype, flags, rect, border, strings, quad points, line, vertices, ink, and links' destinations and actions. |
 | `annots-flatten-display`, `annots-flatten-print` | `.pdf` | `FPDFPage_Flatten`'s status, the annotations left, and each path in page space. |
 | `outlines` | `.pdf` | Each bookmark, depth first: depth, title, count, style, color, destination page and action. |
@@ -264,12 +372,36 @@ lists them from the registry in `src/kinds.rs`.
 | `forms-ap` | `.pdf` | The normal appearance PDFium makes for each text widget that has none, read back from the file `FPDF_SaveAsCopy` writes: `/BBox`, `/Matrix`, each path painted, the clip, and each `Tj` with its font, size, origin and codes. |
 | `forms-ap-all` | `.pdf` | Each widget's `/AS` and every `/N`, `/D` and `/R` appearance (by state where there are states) from the saved file, item by item. |
 | `forms-press` | `.pdf` `.press` | Each widget's `/AS` and each field's `/V` in the file saved after the widgets listed are pressed in turn with the pointer. |
-| `fax` | `.dict` `.fax` | A `/CCITTFaxDecode` image asked three ways: `xobject`, its decoded bitmap; `drawn`, the page drawn at its size; and `inline`, where PDFium ends it as an inline image, its bitmap, and the paths drawn after it. |
+| `fax` | `.dict` `.fax` | A `/CCITTFaxDecode` image asked three ways: `xobject`, its decoded bitmap; `drawn`, the page drawn at its size (at most 2^25 pixels); and `inline`, where PDFium ends it as an inline image, its bitmap, and the paths drawn after it. |
 
 An answer writes numbers as C's `%.9g`, and bytes as one word: printable
 ASCII as it is, any other byte (and `%`) as `%XX`, nothing as `%`, and more
 than 64 bytes as `#LENGTH:FNV-1a`. Answers are those of pdfium.py, the
-Python oracle this tool replaces, byte for byte.
+Python oracle this tool replaces, byte for byte. Where pdfium.py recursed
+(reading a saved file's objects, walking a form's fields), the tool stops
+where Python's recursion limit stopped it, at a depth of 1,000, with an
+error naming the case.
+
+## In CI
+
+A consumer's CI job installs the tool at a tag, fetches the locked build
+with a token for gh, and runs the checks without it:
+
+```yaml
+permissions:
+  contents: read
+steps:
+  - run: cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.1
+  - run: pdfium-oracle fetch
+    env:
+      GH_TOKEN: ${{ github.token }}
+  - run: pdfium-oracle check && pdfium-oracle cases
+```
+
+Whether `github.token` under `contents: read` is enough for `gh
+attestation verify` hasn't been tested, as the repository has no remote
+yet. Where it isn't, the locked build is still held to the lock's SHA-256s,
+and `fetch` says why the attestation wasn't verified.
 
 ## Checking the tool
 
@@ -277,7 +409,9 @@ Python oracle this tool replaces, byte for byte.
 and a build at the MSRV. It fetches the pinned build first (`just pdfium`),
 so that the live tests ask PDFium the oracle's own set: `tests/set`, one or
 two cases of each kind with their answers at chromium/8152, copied from
-pdf-lint's and ccitt's sets. Without a library, the live tests are skipped.
+pdf-lint's and ccitt's sets (and two of the tool's own, which pass an info
+tag and a password that aren't UTF-8). Without a library, the live tests
+are skipped.
 
 ## License
 
