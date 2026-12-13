@@ -92,16 +92,6 @@ pub fn mat_apply(m: &Matrix, x: f64, y: f64) -> Result<(f64, f64)> {
     Ok((f32(f32(f32(a * x)? + f32(c * y)?)? + e)?, f32(f32(f32(b * x)? + f32(d * y)?)? + f)?))
 }
 
-/// Python's `min(a, b)`: `a` unless `b < a`.
-pub fn py_min(a: f64, b: f64) -> f64 {
-    if b < a { b } else { a }
-}
-
-/// Python's `max(a, b)`: `a` unless `b > a`.
-pub fn py_max(a: f64, b: f64) -> f64 {
-    if b > a { b } else { a }
-}
-
 /// Python's `float(word)` of an ASCII word: Rust's parser, with the
 /// underscores Python takes between digits taken out first.
 pub fn py_float(word: &str) -> Option<f64> {

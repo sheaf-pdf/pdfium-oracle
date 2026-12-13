@@ -67,3 +67,4 @@ viewer-copies-by-reference	viewer	viewer-copies-by-reference.pdf
 # The cases below are the tool's own, not copied from a set: each asks a
 # question whose answer the port from pdfium.py misreported.
 info-title-lone-surrogate	info	info-title-lone-surrogate.obj,info-title-lone-surrogate.tag
+links-xyz-short-fitr-reversed	annots	links-xyz-short-fitr-reversed.pdf

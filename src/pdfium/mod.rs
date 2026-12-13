@@ -22,7 +22,7 @@ use pdfium_render::prelude::*;
 
 pub use form::Saved;
 
-use crate::fmt::{IDENTITY, Matrix, esc, head, mat_apply, mat_mul, num, py_max, py_min, utf16le};
+use crate::fmt::{IDENTITY, Matrix, esc, head, mat_apply, mat_mul, num, utf16le};
 
 /// How many pages of a file are asked for, whatever count it gives.
 pub const PAGES: c_int = 64;
@@ -878,7 +878,12 @@ impl Lib {
     }
 
     /// A link's destination as `annots` writes it: `dest`, its page and
-    /// view, and the view's parameters.
+    /// view, and the view's parameters. An XYZ's are those
+    /// FPDFDest_GetLocationInPage gives, each `null` where the array has
+    /// none, or `unread` where it can't read them (an array short of five);
+    /// a FitR's are FPDFDest_GetView's four in the array's order, as ISO
+    /// 32000-2 12.3.2.2 names them by place (left, bottom, right, top),
+    /// never sorted.
     unsafe fn dest_view(&self, doc: FPDF_DOCUMENT, d: FPDF_DEST) -> Vec<String> {
         let b = self.b;
         // SAFETY: the caller's document and destination are live.
@@ -892,16 +897,17 @@ impl Lib {
             if vw == 1 {
                 let (mut hx, mut hy, mut hz) = (0, 0, 0);
                 let (mut vx, mut vy, mut vz) = (0f32, 0f32, 0f32);
-                b.FPDFDest_GetLocationInPage(d, &mut hx, &mut hy, &mut hz, &mut vx, &mut vy, &mut vz);
-                for (has, v) in [(hx, vx), (hy, vy), (hz, vz)] {
-                    words.push(if has != 0 { num(v as f64) } else { "null".into() });
+                if b.FPDFDest_GetLocationInPage(d, &mut hx, &mut hy, &mut hz, &mut vx, &mut vy, &mut vz) == 0 {
+                    words.push("unread".into());
+                } else {
+                    for (has, v) in [(hx, vx), (hy, vy), (hz, vz)] {
+                        words.push(if has != 0 { num(v as f64) } else { "null".into() });
+                    }
                 }
             } else if [3, 4, 7, 8].contains(&vw) {
                 words.push(if np >= 1 { num(p[0]) } else { "none".into() });
             } else if vw == 5 && np >= 4 {
-                let (r0, r1) = (py_min(p[0], p[2]), py_min(p[1], p[3]));
-                let (r2, r3) = (py_max(p[0], p[2]), py_max(p[1], p[3]));
-                words.extend([num(r0), num(r1), num(r2), num(r3)]);
+                words.extend(p.map(num));
             }
             words
         }

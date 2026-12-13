@@ -379,7 +379,7 @@ lists them from the registry in `src/kinds.rs`.
 | `gfx-geom` | `.pdf` | Page 0's view size, quarter turns, and `FPDF_PageToDevice` at four points. |
 | `gfx` | `.pdf` | Page 0's leaf objects in page space, forms walked: stroke styles and dashes, image quads, text render modes, top-level clip paths, and marked-content stacks. Then each non-generated character's origin. |
 | `gfx-text` | `.pdf` [`.queries`] | The text page's reading-order characters (generated line breaks, soft hyphens), `FPDFText_CountRects`, and each query's `FPDFText_FindStart` matches as logical indices. A query that is empty or starts with NUL (which PDFium matches without end), or that matches more than 65,536 times, is refused. |
-| `annots` | `.pdf` | Page 0's annotations: subtype, flags, rect, border, strings, quad points, line, vertices, ink, and links' destinations and actions. |
+| `annots` | `.pdf` | Page 0's annotations: subtype, flags, rect, border, strings, quad points, line, vertices, ink, and links' destinations and actions. A destination is its page, its view's number, and the view's numbers: an XYZ's three, each `null` where the array has none, or `unread` where PDFium can't read them (an array short of five); a FitR's four in the array's order, never sorted. |
 | `annots-flatten-display`, `annots-flatten-print` | `.pdf` | `FPDFPage_Flatten`'s status, the annotations left, and each path in page space. |
 | `outlines` | `.pdf` | Each bookmark, depth first: depth, title, count, style, color, destination page and action. |
 | `labels` | `.pdf` | The page count, then each page's `FPDF_GetPageLabel`. |
