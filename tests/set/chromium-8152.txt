@@ -64,3 +64,4 @@ name-devicegray	1
 name-devicergb	3
 viewer-copies-integer	scaling 1 copies 3 duplex 0 range none lang %
 viewer-copies-by-reference	scaling 1 copies 3 duplex 0 range none lang %
+info-title-lone-surrogate	text %ED%A0%80A

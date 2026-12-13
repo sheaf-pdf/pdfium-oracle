@@ -1,8 +1,8 @@
 //! How an answer writes what PDFium gives: numbers as C's `%.9g` writes
-//! them, bytes as one word, PDFium's UTF-16LE text as UTF-8, and the f32
-//! arithmetic PDFium does; each as pdfium.py's `num`, `esc`, `f32`,
-//! `mat_mul`, `mat_apply` and `.decode("utf-16le", "replace")` do, with the
-//! Python semantics a faithful port has to copy.
+//! them, bytes as one word, PDFium's UTF-16LE text as UTF-8 (a surrogate
+//! alone as WTF-8), and the f32 arithmetic PDFium does; each as pdfium.py's
+//! `num`, `esc`, `f32`, `mat_mul` and `mat_apply` do, with the Python
+//! semantics a faithful port has to copy.
 
 use anyhow::{Result, bail};
 
@@ -154,42 +154,32 @@ pub fn esc(data: &[u8]) -> String {
     out
 }
 
-/// UTF-16LE bytes as UTF-8, as Python's `decode("utf-16le", "replace")`
-/// gives them: each unpaired surrogate U+FFFD, and one U+FFFD for what's
-/// left at the end where it is a lone byte, or a high surrogate with
-/// fewer than two bytes after it.
+/// UTF-16LE bytes as UTF-8, losing nothing PDFium gave: a pair of
+/// surrogates as the character they make, and a surrogate alone (which
+/// PDFium keeps, and gives) as WTF-8, its code point's three bytes (U+D800
+/// as `ED A0 80`), never as a U+FFFD PDFium didn't give. A lone byte left
+/// at the end, which PDFium never gives, is U+FFFD.
 pub fn utf16le(data: &[u8]) -> Vec<u8> {
-    let unit = |i: usize| u16::from_le_bytes([data[i], data[i + 1]]);
-    let mut s = String::new();
-    let mut i = 0;
-    while i < data.len() {
-        if data.len() - i < 2 {
-            s.push('\u{FFFD}');
-            break;
-        }
-        let u = unit(i);
-        if !(0xD800..0xE000).contains(&u) {
-            s.push(char::from_u32(u as u32).unwrap_or('\u{FFFD}'));
-            i += 2;
-        } else if u >= 0xDC00 {
-            s.push('\u{FFFD}');
-            i += 2;
-        } else if data.len() - i < 4 {
-            s.push('\u{FFFD}');
-            break;
-        } else {
-            let low = unit(i + 2);
-            if (0xDC00..0xE000).contains(&low) {
-                let c = 0x10000 + (((u as u32) - 0xD800) << 10) + ((low as u32) - 0xDC00);
-                s.push(char::from_u32(c).unwrap_or('\u{FFFD}'));
-                i += 4;
-            } else {
-                s.push('\u{FFFD}');
-                i += 2;
+    let (pairs, rest) = data.as_chunks::<2>();
+    let units = pairs.iter().map(|p| u16::from_le_bytes(*p));
+    let mut out = Vec::new();
+    for unit in char::decode_utf16(units) {
+        match unit {
+            Ok(c) => out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+            Err(e) => {
+                let u = e.unpaired_surrogate();
+                out.extend_from_slice(&[
+                    0xE0 | (u >> 12) as u8,
+                    0x80 | ((u >> 6) & 0x3F) as u8,
+                    0x80 | (u & 0x3F) as u8,
+                ]);
             }
         }
     }
-    s.into_bytes()
+    if !rest.is_empty() {
+        out.extend_from_slice("\u{FFFD}".as_bytes());
+    }
+    out
 }
 
 /// Python's `str.splitlines()`: the lines of `s` without their ends, each
@@ -283,20 +273,30 @@ mod tests {
         assert_eq!(py_int(" +1_2 "), Some(12));
         assert_eq!(py_int("1.0"), None);
         assert!(f32(1e40).is_err());
-        // Each as Python decodes it.
+    }
+
+    /// Each surrogate alone as its WTF-8 bytes, a pair as its character, a
+    /// U+FFFD PDFium gives as itself; a lone byte at the end as U+FFFD.
+    #[test]
+    fn utf16_text_loses_nothing() {
         for (data, want) in [
-            (b"a\x00\x00\xd8b".as_slice(), "a\u{FFFD}"),
-            (b"\x00\xd8", "\u{FFFD}"),
-            (b"\x00\xd8a", "\u{FFFD}"),
-            (b"\x00\xd8a\x00", "\u{FFFD}a"),
-            (b"\x00\xdca\x00", "\u{FFFD}a"),
-            (b"\x00\xd8\x00\xd8a\x00", "\u{FFFD}\u{FFFD}a"),
-            (b"a", "\u{FFFD}"),
-            (b"\x00\xd8\x00\xdc", "\u{10000}"),
-            (b"\x00\xd8\x00\xdcz", "\u{10000}\u{FFFD}"),
-            (b"\x00\xd8\x00", "\u{FFFD}"),
+            (b"a\x00\x00\xd8b".as_slice(), b"a\xed\xa0\x80\xef\xbf\xbd".as_slice()),
+            (b"\x00\xd8", b"\xed\xa0\x80"),
+            (b"\x00\xd8a", b"\xed\xa0\x80\xef\xbf\xbd"),
+            (b"\x00\xd8A\x00", b"\xed\xa0\x80A"),
+            (b"A\x00\x00\xd8", b"A\xed\xa0\x80"),
+            (b"\x00\xdcA\x00", b"\xed\xb0\x80A"),
+            (b"\xff\xdbA\x00", b"\xed\xaf\xbfA"),
+            (b"\x00\xd8\x00\xd8A\x00", b"\xed\xa0\x80\xed\xa0\x80A"),
+            (b"\x00\xd8\x00\xd8\x00\xdc", b"\xed\xa0\x80\xf0\x90\x80\x80"),
+            (b"\x00\xdc\x00\xd8", b"\xed\xb0\x80\xed\xa0\x80"),
+            (b"a", b"\xef\xbf\xbd"),
+            (b"\x00\xd8\x00\xdc", "\u{10000}".as_bytes()),
+            (b"\x00\xd8\x00\xdcz", b"\xf0\x90\x80\x80\xef\xbf\xbd"),
+            (b"\xfd\xff", "\u{FFFD}".as_bytes()),
+            (b"", b""),
         ] {
-            assert_eq!(utf16le(data), want.as_bytes(), "{data:?}");
+            assert_eq!(utf16le(data), want, "{data:?}");
         }
     }
 }

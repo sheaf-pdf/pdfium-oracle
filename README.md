@@ -394,7 +394,10 @@ lists them from the registry in `src/kinds.rs`.
 
 An answer writes numbers as C's `%.9g`, and bytes as one word: printable
 ASCII as it is, any other byte (and `%`) as `%XX`, nothing as `%`, and more
-than 64 bytes as `#LENGTH:FNV-1a`. The tool was ported from pdfium.py, a
+than 64 bytes as `#LENGTH:FNV-1a`. Text PDFium gives as UTF-16 is written
+as its UTF-8 bytes, a surrogate PDFium gives alone (it keeps one where a
+file's text has it) as WTF-8, its code point's three bytes: U+D800 is
+`%ED%A0%80`. The tool was ported from pdfium.py, a
 Python oracle, and gave its answers byte for byte when it replaced it, the
 way it asked PDFium included. Where pdfium.py recursed
 (reading a saved file's objects, walking a form's fields), the tool stops
@@ -463,9 +466,11 @@ release. Run by hand, the workflow does all but the release.
 and a build at the MSRV. It fetches the pinned build first (`just pdfium`),
 so that the live tests ask PDFium the oracle's own set: `tests/set`, one or
 two cases of each kind with their answers at chromium/8152, copied from
-pdf-lint's and ccitt's sets (and two of the tool's own, which pass an info
-tag and a password that aren't UTF-8). Without a library, the live tests
-are skipped.
+pdf-lint's and ccitt's sets. The set holds cases of the tool's own too: two
+that pass an info tag and a password that aren't UTF-8, and, under a
+comment at the end of `cases.tsv`, one for each answer the port from
+pdfium.py misreported, as the tool now gives it. Without a library, the
+live tests are skipped.
 
 ## License
 

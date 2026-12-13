@@ -58,7 +58,11 @@ fn the_own_set_answers_byte_for_byte_as_recorded() {
     }
     let out = tool(&["check", "--lib", lib, "--build", &pinned()]);
     assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
-    assert!(text(&out.stdout).contains("tests/set: 65 cases, 0 answered otherwise than recorded"));
+    let tsv = std::fs::read_to_string(here().join("tests/set/cases.tsv")).unwrap();
+    let cases = tsv.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).count();
+    assert_eq!(cases, was.len());
+    let said = format!("tests/set: {cases} cases, 0 answered otherwise than recorded");
+    assert!(text(&out.stdout).contains(&said), "{}", text(&out.stdout));
 }
 
 #[test]
