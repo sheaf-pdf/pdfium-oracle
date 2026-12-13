@@ -1,5 +1,8 @@
 # Spike: `oracle/pdfium.py` in Rust on pdfium-render
 
+*The spike's record, kept as it was. The tool it led to is in README.md;
+its module table and commands below are the spike's, not the tool's.*
+
 Can a Rust CLI on `pdfium-render`'s raw bindings reproduce, byte for byte,
 the answers `oracle/pdfium.py` records? This spike ports three case kinds,
 `number`, `fonts-boxes` and `forms-ap`, and holds them to the recorded

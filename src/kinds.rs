@@ -512,4 +512,16 @@ mod tests {
         assert_eq!(names.len(), n);
         assert_eq!(n, 32);
     }
+
+    /// README.md's table of kinds has a row for each.
+    #[test]
+    fn the_readme_lists_every_kind() {
+        let readme = include_str!("../README.md");
+        let firsts: Vec<&str> =
+            readme.lines().filter(|l| l.starts_with("| `")).map(|l| l.split(" | ").next().unwrap()).collect();
+        for kind in KINDS {
+            let name = format!("`{}`", kind.name);
+            assert!(firsts.iter().any(|f| f.contains(&name)), "README.md has no row for {name}");
+        }
+    }
 }
