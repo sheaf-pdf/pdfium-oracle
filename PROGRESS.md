@@ -1,16 +1,17 @@
-# Progress: O1, the Rust port of pdfium.py
+# Progress: the Rust port of pdfium.py
 
-**Status: v0.1.1, the review's fixes and ccitt's adoption.** v0.1.0 ported
-every kind of `oracle/pdfium.py` and the check of `oracle/cmyk_lut.py`.
-v0.1.1 fixes the review's 16 findings and its cheap nits, and what ccitt's
-adoption turned up. Each of the 12 consumer sets still answers byte for
+**Status: v0.1.0, the port with the review's fixes and ccitt's adoption.**
+It ports every kind of `oracle/pdfium.py` and the check of
+`oracle/cmyk_lut.py`, and fixes a review's 16 findings and its cheap nits,
+and what ccitt's adoption turned up. Nothing was published before the
+fixes, so they are in 0.1.0. Each of the 12 consumer sets still answers byte for
 byte as recorded at chromium/8152, and every set's generator still writes
 its cases byte for byte:
 
 - pdf-lint's 11 sets, 3,636 cases;
 - ccitt's set, 152 cases.
 
-## v0.1.1: the review's findings
+## The review's findings
 
 Each was reproduced with the reviewer's probes (p1 to p9, and the two
 differential sets) and confirmed fixed with them; the "held by" column
@@ -44,7 +45,7 @@ copies to or from a null pointer; curl is held to HTTPS with redirects; the
 README's `pages` row, `cmyk-lut --table`, and `ask`'s KIND and FILES help.
 `forms-press` presses at or past 2^63 are left as they were.
 
-## v0.1.1: ccitt's adoption
+## ccitt's adoption
 
 1. **Record header:** a new record is headed `(pdfium-oracle record)`;
    recording again at the same build keeps the file's own first line
@@ -68,7 +69,7 @@ README's `pages` row, `cmyk-lut --table`, and `ask`'s KIND and FILES help.
    as ccitt's now are.
 9. **README install:** the local install beside the public one.
 
-## Checked for v0.1.1 (scratch, not in this repo)
+## Checked for v0.1.0 (scratch, not in this repo)
 
 - **Answers:** `run --lib <pdf-lint's 8152 library>` on all 12 sets, every
   answer byte for byte as recorded.
@@ -82,7 +83,7 @@ README's `pages` row, `cmyk-lut --table`, and `ask`'s KIND and FILES help.
   p7.
 - **`just ci`** passes.
 
-## v0.1.0 (for the record)
+## The port
 
 All 32 kinds are in `src/kinds.rs`' registry. Two changes the reference
 lacked were ported (`e9befc6d`: pins read `tests/`; `9cdc41e0`: `.objects`

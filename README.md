@@ -21,13 +21,13 @@ The repository isn't public yet. From a clone, or a checkout of a tag:
 
 ```sh
 cargo install --locked --path .
-cargo install --locked --git file:///path/to/pdfium-oracle --tag v0.1.1
+cargo install --locked --git file:///path/to/pdfium-oracle --tag v0.1.0
 ```
 
 Once it is public:
 
 ```sh
-cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.1
+cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.0
 ```
 
 It needs Rust 1.92 or later. `cases` runs `python3` for sets whose
@@ -392,7 +392,7 @@ with a token for gh, and runs the checks without it:
 permissions:
   contents: read
 steps:
-  - run: cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.1
+  - run: cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.0
   - run: pdfium-oracle fetch
     env:
       GH_TOKEN: ${{ github.token }}

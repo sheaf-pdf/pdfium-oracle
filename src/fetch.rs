@@ -34,7 +34,8 @@ use crate::config::{LINUX_X64, Lock, REPOSITORY};
 
 /// The record's file in a build's folder.
 pub const RECORD: &str = ".verified";
-/// The record's format: 2 since v0.1.1. An older record is read as none.
+/// The record's format: 2 since the record is held to the lock. An older
+/// record is read as none.
 const FORMAT: u32 = 2;
 /// The most a release archive may be, as curl fetches it.
 const MAX_ARCHIVE: u64 = 256 << 20;
