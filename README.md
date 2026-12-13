@@ -414,10 +414,10 @@ steps:
   - run: pdfium-oracle check && pdfium-oracle cases
 ```
 
-Whether `github.token` under `contents: read` is enough for `gh
-attestation verify` hasn't been tested, as the repository has no remote
-yet. Where it isn't, the locked build is still held to the lock's SHA-256s,
-and `fetch` says why the attestation wasn't verified.
+`github.token` under `contents: read` is enough for `gh attestation
+verify`: the tool's own CI verifies its pinned build this way. Where gh
+can't verify, the locked build is still held to the lock's SHA-256s, and
+`fetch` says why the attestation wasn't verified.
 
 ## Checking the tool
 
