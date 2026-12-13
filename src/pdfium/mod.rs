@@ -206,6 +206,15 @@ fn u16_text(get: impl Fn(*mut c_void, c_ulong) -> c_ulong) -> Option<Vec<u8>> {
     Some(utf16le(&buf[..(n as usize).saturating_sub(2)]))
 }
 
+/// The device size `gfx-geom` asks FPDF_PageToDevice at for a page's view
+/// size in points: pdfium.py's `max(int(round(v)), 1)`, rounded half to
+/// even and at least 1; None where the size is no number or the C int the
+/// call takes can't hold it (never its low 32 bits, as ctypes passed it).
+fn device_size(v: f64) -> Option<c_int> {
+    let r = v.round_ties_even();
+    (r.is_finite() && r <= c_int::MAX as f64).then(|| (r as i64).max(1) as c_int)
+}
+
 /// What `get` writes into a buffer of the size it first asks, as bytes,
 /// the NUL that ends them left out; None where it asks no more than the NUL.
 fn byte_text(get: impl Fn(*mut c_void, c_ulong) -> c_ulong) -> Option<Vec<u8>> {
@@ -473,11 +482,11 @@ impl Lib {
             let w = b.FPDF_GetPageWidthF(page) as f64;
             let h = b.FPDF_GetPageHeightF(page) as f64;
             let rot = b.FPDFPage_GetRotation(page);
-            // `max(int(round(w)), 1)`: Python rounds half to even, and ctypes
-            // gives a C int the low bits.
-            let size = |v: f64| (v.round_ties_even() as i64).max(1) as c_int;
-            let (iw, ih) = (size(w), size(h));
             let mut out = vec!["size".to_string(), num(w), num(h), "rot".into(), rot.to_string(), "dev".into()];
+            let (Some(iw), Some(ih)) = (device_size(w), device_size(h)) else {
+                out.push("unasked".into());
+                return Some(out.join(" "));
+            };
             for (px, py) in [(0.0, 0.0), (50.0, 80.0), (120.0, 180.0), (220.0, 330.0)] {
                 let (mut dx, mut dy): (c_int, c_int) = (0, 0);
                 b.FPDF_PageToDevice(page, 0, 0, iw, ih, 0, px, py, &mut dx, &mut dy);
@@ -1195,5 +1204,25 @@ impl Lib {
         let doc = self.doc(data)?;
         // SAFETY: the document is open.
         Some(unsafe { self.b.FPDF_GetFormType(doc.handle) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device size rounded half to even and at least 1; none past a C
+    /// int, or for a size that is no number.
+    #[test]
+    fn device_sizes() {
+        assert_eq!(device_size(612.0), Some(612));
+        assert_eq!(device_size(100.5), Some(100));
+        assert_eq!(device_size(101.5), Some(102));
+        assert_eq!(device_size(0.2), Some(1));
+        assert_eq!(device_size(-3e9), Some(1));
+        assert_eq!(device_size(2147483647.0), Some(c_int::MAX));
+        for v in [2147483647.5, 3e9, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert_eq!(device_size(v), None, "{v}");
+        }
     }
 }

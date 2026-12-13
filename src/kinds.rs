@@ -142,7 +142,8 @@ pub static KINDS: &[Kind] = &[
     Kind {
         name: "gfx-geom",
         inputs: PDF,
-        answer: "page 0's view size, quarter turns, and FPDF_PageToDevice at four points",
+        answer: "page 0's view size, quarter turns, and FPDF_PageToDevice at four points, or dev unasked for a \
+                 size past a C int's pixels",
         ask: gfx_geom,
     },
     Kind {

@@ -70,3 +70,5 @@ info-title-lone-surrogate	info	info-title-lone-surrogate.obj,info-title-lone-sur
 links-xyz-short-fitr-reversed	annots	links-xyz-short-fitr-reversed.pdf
 info-not-a-dictionary	info	info-not-a-dictionary.obj,info-not-a-dictionary.tag
 attachments-string-filespec	attachments	attachments-string-filespec.pdf
+geom-width-past-int	gfx-geom	geom-width-past-int.pdf
+geom-width-infinite	gfx-geom	geom-width-infinite.pdf
