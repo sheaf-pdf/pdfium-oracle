@@ -183,6 +183,29 @@ lacked were ported (`e9befc6d`: pins read `tests/`; `9cdc41e0`: `.objects`
 through `bodies`). Python's output was matched for `run`, `record`,
 `cases`, `pins` and the bump preview (`--build 8206` with a `.differs`).
 
+## forms-ap's numbers as written (after v0.1.0)
+
+- **Why:** chromium/8206 reads an integer past 32 bits as the number, or the
+  type's limit, where 8152 read 0. `forms-ap` read the saved content with
+  8152's reading copied into the tool, so its answers would go stale at
+  each bump.
+- **The alternative tried:** `FPDFAnnot_GetObject`, which reads a widget's
+  appearance as page objects at any build. It gives no `/BBox` or
+  `/Matrix`, no font resource names and no text codes, gives colours only
+  as 8-bit RGB, and gives nothing for painting that makes no object.
+- **Greg's ruling:** `forms-ap` writes every number as the word the file
+  writes: `/BBox`, `/Matrix`, colours, widths, caps, joins, dashes,
+  segments, the clip, and a font's size. Each `Tj` has the `Td`s since the
+  text object began or the `Tj` before it (`td X Y` each), in place of
+  `at X Y` summed in f32. A `Tj` before any `Tf` is `font % size %`.
+- **`forms-ap-all`** still reads its numbers as 8152 did, since it applies
+  each `cm` and scales widths and sizes, which takes values.
+- **Answers that move:** every `forms-ap` answer whose numbers aren't
+  written as `%.9g` writes them: 126 of pdf-forms' 127, and the 5 of this
+  repository's set. Converted back (each word read and rounded to f32, the
+  `td`s summed, a cap or join to its byte, `size %` as 0), all 127 of
+  pdf-forms' equal v0.1.0's. No other answer of the 12 sets moves.
+
 ## Decisions
 
 - **pdfium-render `=0.9.6`, `pdfium_8125`, without `thread_safe`.** The

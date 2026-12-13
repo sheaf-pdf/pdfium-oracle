@@ -61,7 +61,18 @@ fn annotations(
 fn numbers(v: Option<Value>, len: usize) -> Option<Vec<f64>> {
     match v {
         Some(Value::Array(a)) if a.len() == len => {
-            a.iter().map(|x| if let Value::Num(n) = x { Some(*n) } else { None }).collect()
+            a.iter().map(|x| if let Value::Num(n, _) = x { Some(*n) } else { None }).collect()
+        }
+        _ => None,
+    }
+}
+
+/// A stream's `/BBox` and `/Matrix` as four and six numbers' words, as
+/// the file writes them.
+fn written(v: Option<Value>, len: usize) -> Option<Vec<String>> {
+    match v {
+        Some(Value::Array(a)) if a.len() == len => {
+            a.iter().map(|x| if let Value::Num(_, word) = x { Some(esc(word)) } else { None }).collect()
         }
         _ => None,
     }
@@ -80,8 +91,9 @@ fn box_words(bbox: &[f64], matrix: &[f64]) -> Result<String> {
 }
 
 /// pdfium.py's `forms_ap`: each widget's `/AP /N` as the saved file has
-/// it (PDFium's, or the file's own), its `/BBox`, its `/Matrix` and its
-/// content read by `ap::record`; `idx N none` where there is none.
+/// it (PDFium's, or the file's own), its `/BBox` and `/Matrix` as the file
+/// writes them, and its content read by `ap::record`; `idx N none` where
+/// there is none.
 pub fn forms_ap(saved: &Saved) -> Result<Vec<String>> {
     let objects = Objects::read(&saved.bytes)?;
     // References followed until a value; one that goes round stops the
@@ -119,11 +131,11 @@ pub fn forms_ap(saved: &Saved) -> Result<Vec<String>> {
             bail!("forms-ap: annotation {i}'s saved appearance isn't the one PDFium gave");
         }
         let (Some(bbox), Some(matrix)) =
-            (numbers(follow(dictionary.get(b"BBox"))?, 4), numbers(follow(dictionary.get(b"Matrix"))?, 6))
+            (written(follow(dictionary.get(b"BBox"))?, 4), written(follow(dictionary.get(b"Matrix"))?, 6))
         else {
             bail!("forms-ap: annotation {i}'s /BBox or /Matrix isn't as PDFium writes them");
         };
-        out.push(format!("idx {i} {} {}", box_words(&bbox, &matrix)?, ap::record(content)?));
+        out.push(format!("idx {i} bbox {} matrix {} {}", bbox.join(" "), matrix.join(" "), ap::record(content)?));
     }
     Ok(out)
 }
@@ -171,7 +183,7 @@ pub fn forms_ap_all(saved: &Saved) -> Result<Vec<String>> {
         let Some((dictionary, Some(content))) = objects.get(*n) else { return Ok(None) };
         let bbox = get(&objects, dictionary.get(b"BBox"));
         let matrix = match get(&objects, dictionary.get(b"Matrix")) {
-            None => Some(Value::Array(crate::fmt::IDENTITY.iter().map(|v| Value::Num(*v)).collect())),
+            None => Some(Value::Array(crate::fmt::IDENTITY.iter().map(|v| Value::Num(*v, Vec::new())).collect())),
             m => m,
         };
         let (Some(bbox), Some(matrix)) = (numbers(bbox, 4), numbers(matrix, 6)) else {
@@ -273,7 +285,7 @@ fn walk(
     // which it can't iterate.
     let list = match get(objects, refs) {
         Some(Value::Array(a)) => a,
-        Some(Value::Num(n)) if n != 0.0 => bail!("forms-press: 'float' object is not iterable"),
+        Some(Value::Num(n, _)) if n != 0.0 => bail!("forms-press: 'float' object is not iterable"),
         _ => return Ok(()),
     };
     for r in &list {
@@ -321,7 +333,7 @@ mod tests {
         assert_eq!(value_word(None), "none");
         assert_eq!(value_word(Some(&Value::Name(b"Yes#20No".to_vec()))), "/Yes%20No");
         assert_eq!(value_word(Some(&Value::Str(b"a b".to_vec()))), "(a%20b)");
-        assert_eq!(value_word(Some(&Value::Num(1.0))), "other");
+        assert_eq!(value_word(Some(&Value::Num(1.0, b"1".to_vec()))), "other");
     }
 
     /// Fields `n` deep, each the one before's only kid.

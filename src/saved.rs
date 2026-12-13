@@ -19,7 +19,9 @@ pub enum Value {
     Array(Vec<Value>),
     Name(Vec<u8>),
     Str(Vec<u8>),
-    Num(f64),
+    /// A number: its value as this reader takes it, and its word as the
+    /// file writes it.
+    Num(f64, Vec<u8>),
     Ref(u64, u64),
     /// `true`, `false` or `null`.
     Keyword(&'static str),
@@ -46,7 +48,7 @@ impl Value {
             Value::Dict(v) => !v.is_empty(),
             Value::Array(v) => !v.is_empty(),
             Value::Name(v) | Value::Str(v) | Value::Op(v) => !v.is_empty(),
-            Value::Num(n) => *n != 0.0,
+            Value::Num(n, _) => *n != 0.0,
             Value::Ref(..) | Value::Keyword(_) => true,
         }
     }
@@ -255,7 +257,7 @@ fn value_at(data: &[u8], i: usize, depth: usize) -> Result<(Value, usize)> {
     {
         return Ok((Value::Ref(num, generation), j + end));
     }
-    Ok((Value::Num(n), j))
+    Ok((Value::Num(n, w.to_vec()), j))
 }
 
 /// Each object of a file PDFium saved, by its number: its value, and its
@@ -289,7 +291,7 @@ impl Objects {
             let mut past = i;
             let mut stream = None;
             if let Some(s) = stream_head(&data[i..(i + 16).min(data.len())]) {
-                let Some(Value::Num(length)) = v.get(b"Length") else {
+                let Some(Value::Num(length, _)) = v.get(b"Length") else {
                     bail!("a saved stream's /Length isn't a direct number")
                 };
                 if !length.is_finite() {
@@ -411,7 +413,7 @@ fn content_word(w: &[u8]) -> Value {
             (false, false) => value as f32,
         }
     };
-    Value::Num(x as f64)
+    Value::Num(x as f64, w.to_vec())
 }
 
 /// A content stream's operands and operators in order: numbers, names,
@@ -486,7 +488,7 @@ pub mod tests {
     #[test]
     fn content_words_are_read_as_pdfium_reads_them() {
         let num = |w: &str| match content_word(w.as_bytes()) {
-            Value::Num(n) => n,
+            Value::Num(n, _) => n,
             v => panic!("{w}: {v:?}"),
         };
         for (word, want) in [

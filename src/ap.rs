@@ -1,8 +1,9 @@
 //! An appearance's content as the record's words: from `paint` on for
-//! `forms-ap`, as pdfium.py's `ap_record` writes them, and from `items` on
-//! for `forms-ap-all`, as its `ap_items` writes them; each read as PDFium
-//! reads it, where pdfium.py read it otherwise (`saved::content_tokens`'
-//! numbers, `Q`'s text font and size, a line cap's and join's byte).
+//! `forms-ap`, each number the word PDFium wrote, and from `items` on for
+//! `forms-ap-all`, as pdfium.py's `ap_items` writes them, each read as
+//! PDFium reads it, where pdfium.py read it otherwise
+//! (`saved::content_tokens`' numbers, `Q`'s text font and size, a line
+//! cap's and join's byte).
 
 use anyhow::Result;
 
@@ -11,18 +12,21 @@ use crate::saved::{Value, content_tokens};
 
 type Color = (Vec<u8>, Vec<f64>);
 
+/// A color as `record` holds one: its operator and its operands' words.
+type Written = (Vec<u8>, Vec<String>);
+
 /// The graphics state `q` saves and `Q` restores, the text font and size
-/// among it (PDFium's CPDF_AllStates).
+/// among it (PDFium's CPDF_AllStates), each number its word.
 #[derive(Clone)]
 struct State {
-    fill: Color,
-    stroke: Color,
-    w: f64,
-    dash: (Vec<f64>, f64),
+    fill: Written,
+    stroke: Written,
+    w: String,
+    dash: (Vec<String>, String),
     cap: String,
     join: String,
     font: Option<Vec<u8>>,
-    size: Option<f64>,
+    size: Option<String>,
 }
 
 fn color_count(op: &[u8]) -> Option<usize> {
@@ -71,42 +75,48 @@ fn text(op: &[u8]) -> &str {
 /// Each path painted before `/Tx BMC`, in order, with its color (and a
 /// stroke's width, cap, join and dash) and its segments; then `tx none`
 /// where there is no `/Tx BMC`, or the clip in it and its text, each `Tj`
-/// by its font, size, origin (the `Td`s summed in f32) and codes. An
-/// operator PDFium doesn't write in a text field's appearance stops the
-/// recording.
+/// by its font, size, the `Td`s since the text object began or the `Tj`
+/// before it (`td X Y` each), and codes. Every number is the word the
+/// content writes, never a value read from it: how a number's word is read
+/// is PDFium's to say, and it differs from build to build. A state never
+/// set is PDFium's default (`g 0`, `G 0`, `w 1`, `cap 0`, `join 0`, `dash
+/// none phase 0`), and a `Tj` before any `Tf` is in no font at no size
+/// (`font % size %`). An operator PDFium doesn't write in a text field's
+/// appearance stops the recording.
 pub fn record(content: &[u8]) -> Result<String> {
     let fail = |why: &str| -> anyhow::Error {
         let shown = &content[..content.len().min(200)];
         anyhow::anyhow!("forms-ap: {why} in {:?}", String::from_utf8_lossy(shown))
     };
     let mut state = State {
-        fill: (b"g".to_vec(), vec![0.0]),
-        stroke: (b"G".to_vec(), vec![0.0]),
-        w: 1.0,
-        dash: (Vec::new(), 0.0),
+        fill: (b"g".to_vec(), vec!["0".into()]),
+        stroke: (b"G".to_vec(), vec!["0".into()]),
+        w: "1".into(),
+        dash: (Vec::new(), "0".into()),
         cap: "0".into(),
         join: "0".into(),
         font: None,
         size: None,
     };
     let mut saved: Vec<State> = Vec::new();
-    // Each segment's operator and its numbers.
-    let mut path: Vec<(Vec<u8>, Vec<f64>)> = Vec::new();
+    // Each segment's operator and its numbers' words.
+    let mut path: Vec<(Vec<u8>, Vec<String>)> = Vec::new();
     let mut operands: Vec<Value> = Vec::new();
-    let (mut paint, mut runs, mut colors): (Vec<String>, Vec<String>, Vec<Color>) =
+    let (mut paint, mut runs, mut colors): (Vec<String>, Vec<String>, Vec<Written>) =
         (Vec::new(), Vec::new(), Vec::new());
-    let mut clip: Option<Vec<f64>> = None;
+    let mut clip: Option<Vec<String>> = None;
     let (mut tx, mut in_tx, mut in_bt, mut pending_clip) = (false, false, false, false);
-    let (mut x, mut y) = (0f64, 0f64);
+    // The `Td`s since the text object began or the last `Tj`.
+    let mut moves: Vec<String> = Vec::new();
 
-    let nums = |operands: &[Value], count: usize| -> Result<Vec<f64>> {
+    let words = |operands: &[Value], count: usize| -> Result<Vec<String>> {
         if operands.len() != count {
             return Err(fail(&format!("{count} numbers wanted")));
         }
         operands
             .iter()
             .map(|v| match v {
-                Value::Num(n) => f32(*n),
+                Value::Num(_, word) => Ok(esc(word)),
                 _ => Err(fail(&format!("{count} numbers wanted"))),
             })
             .collect()
@@ -122,13 +132,13 @@ pub fn record(content: &[u8]) -> Result<String> {
         };
         let op = op.as_slice();
         if op == b"q" {
-            nums(&operands, 0)?;
+            words(&operands, 0)?;
             saved.push(state.clone());
         } else if op == b"Q" {
-            nums(&operands, 0)?;
+            words(&operands, 0)?;
             state = saved.pop().ok_or_else(|| fail("`Q` with no `q`"))?;
         } else if let Some(n) = color_count(op) {
-            let color = (op.to_vec(), nums(&operands, n)?);
+            let color = (op.to_vec(), words(&operands, n)?);
             // `op.islower()`: g, rg and k set the fill.
             if op.iter().any(u8::is_ascii_lowercase) && !op.iter().any(u8::is_ascii_uppercase) {
                 state.fill = color;
@@ -136,13 +146,13 @@ pub fn record(content: &[u8]) -> Result<String> {
                 state.stroke = color;
             }
         } else if op == b"w" {
-            state.w = nums(&operands, 1)?[0];
+            state.w = words(&operands, 1)?.remove(0);
         } else if op == b"J" {
-            state.cap = line_style(nums(&operands, 1)?[0]);
+            state.cap = words(&operands, 1)?.remove(0);
         } else if op == b"j" {
-            state.join = line_style(nums(&operands, 1)?[0]);
+            state.join = words(&operands, 1)?.remove(0);
         } else if op == b"d" {
-            let (Some(Value::Array(dash)), Some(Value::Num(phase)), 2) =
+            let (Some(Value::Array(dash)), Some(Value::Num(_, phase)), 2) =
                 (operands.first(), operands.get(1), operands.len())
             else {
                 return Err(fail("`d` wants an array and a number"));
@@ -150,29 +160,29 @@ pub fn record(content: &[u8]) -> Result<String> {
             let dash = dash
                 .iter()
                 .map(|v| match v {
-                    Value::Num(n) => f32(*n),
+                    Value::Num(_, word) => Ok(esc(word)),
                     _ => Err(fail("a dash that isn't a number")),
                 })
                 .collect::<Result<Vec<_>>>()?;
-            state.dash = (dash, f32(*phase)?);
+            state.dash = (dash, esc(phase));
         } else if let Some(n) = segment_count(op) {
             if in_bt {
                 return Err(fail("a path in a text object"));
             }
-            path.push((op.to_vec(), nums(&operands, n)?));
+            path.push((op.to_vec(), words(&operands, n)?));
         } else if let Some(kind) = paint_kind(op) {
-            nums(&operands, 0)?;
+            words(&operands, 0)?;
             if tx || path.is_empty() || pending_clip {
                 return Err(fail("a path painted in /Tx, a clip painted, or no path"));
             }
             let color = if kind == "stroke" { &state.stroke } else { &state.fill };
-            let mut words = vec![kind.to_string(), text(&color.0).to_string()];
-            words.extend(color.1.iter().map(|v| num(*v)));
+            let mut out = vec![kind.to_string(), text(&color.0).to_string()];
+            out.extend(color.1.iter().cloned());
             if kind == "stroke" {
                 let (dash, phase) = &state.dash;
-                words.extend([
+                out.extend([
                     "w".into(),
-                    num(state.w),
+                    state.w.clone(),
                     "cap".into(),
                     state.cap.clone(),
                     "join".into(),
@@ -180,22 +190,22 @@ pub fn record(content: &[u8]) -> Result<String> {
                     "dash".into(),
                 ]);
                 if dash.is_empty() {
-                    words.push("none".into());
+                    out.push("none".into());
                 }
-                words.extend(dash.iter().map(|v| num(*v)));
-                words.extend(["phase".into(), num(*phase)]);
+                out.extend(dash.iter().cloned());
+                out.extend(["phase".into(), phase.clone()]);
             }
             for (seg, args) in &path {
-                words.push(text(seg).to_string());
-                words.extend(args.iter().map(|v| num(*v)));
+                out.push(text(seg).to_string());
+                out.extend(args.iter().cloned());
             }
-            paint.push(words.join(" "));
+            paint.push(out.join(" "));
             path.clear();
         } else if op == b"W" {
-            nums(&operands, 0)?;
+            words(&operands, 0)?;
             pending_clip = true;
         } else if op == b"n" {
-            nums(&operands, 0)?;
+            words(&operands, 0)?;
             if pending_clip {
                 if !in_tx || clip.is_some() || path.len() != 1 || path[0].0 != b"re" {
                     return Err(fail("a clip other than one rectangle in /Tx"));
@@ -212,32 +222,34 @@ pub fn record(content: &[u8]) -> Result<String> {
             tx = true;
             in_tx = true;
         } else if op == b"EMC" {
-            nums(&operands, 0)?;
+            words(&operands, 0)?;
             if !in_tx {
                 return Err(fail("`EMC` with no `BMC`"));
             }
             in_tx = false;
         } else if op == b"BT" {
-            nums(&operands, 0)?;
+            words(&operands, 0)?;
             if in_bt || !in_tx {
                 return Err(fail("`BT` outside /Tx, or within a text object"));
             }
-            (in_bt, x, y) = (true, 0.0, 0.0);
+            in_bt = true;
+            moves.clear();
         } else if op == b"ET" {
-            nums(&operands, 0)?;
+            words(&operands, 0)?;
             in_bt = false;
         } else if op == b"Td" {
             if !in_bt {
                 return Err(fail("`Td` outside a text object"));
             }
-            let d = nums(&operands, 2)?;
-            (x, y) = (f32(x + d[0])?, f32(y + d[1])?);
+            moves.push("td".into());
+            moves.extend(words(&operands, 2)?);
         } else if op == b"Tf" {
-            let (Some(Value::Name(name)), Some(Value::Num(s)), 2) = (operands.first(), operands.get(1), operands.len())
+            let (Some(Value::Name(name)), Some(Value::Num(_, size)), 2) =
+                (operands.first(), operands.get(1), operands.len())
             else {
                 return Err(fail("`Tf` wants a name and a number"));
             };
-            (state.font, state.size) = (Some(name.clone()), Some(f32(*s)?));
+            (state.font, state.size) = (Some(name.clone()), Some(esc(size)));
         } else if op == b"Tj" {
             let (true, Some(Value::Str(codes)), 1) = (in_bt, operands.first(), operands.len()) else {
                 return Err(fail("`Tj` outside a text object, or with no string"));
@@ -245,19 +257,15 @@ pub fn record(content: &[u8]) -> Result<String> {
             if !colors.contains(&state.fill) {
                 colors.push(state.fill.clone());
             }
-            // A `Tj` before any `Tf` (or after the `Q` that undoes it),
-            // which PDFium writes for a box with no room, is shown in no
-            // font: `%`, the empty word, at size 0. Python's `size or 0.0`
-            // takes -0.0 for 0.0 too.
-            let shown_size = state.size.filter(|s| *s != 0.0).unwrap_or(0.0);
-            runs.push(format!(
-                "font {} size {} at {} {} codes {}",
+            let mut run = vec![
+                "font".to_string(),
                 esc(state.font.as_deref().unwrap_or(b"")),
-                num(shown_size),
-                num(x),
-                num(y),
-                esc(codes)
-            ));
+                "size".into(),
+                state.size.clone().unwrap_or_else(|| esc(b"")),
+            ];
+            run.append(&mut moves);
+            run.extend(["codes".into(), esc(codes)]);
+            runs.push(run.join(" "));
         } else {
             return Err(fail(&format!("operator {:?}", text(op))));
         }
@@ -268,32 +276,32 @@ pub fn record(content: &[u8]) -> Result<String> {
     if !operands.is_empty() || !saved.is_empty() || in_tx || in_bt || !path.is_empty() {
         return Err(fail("an unfinished stream"));
     }
-    let mut words = vec!["paint".to_string()];
+    let mut out = vec!["paint".to_string()];
     if paint.is_empty() {
-        words.push("none".into());
+        out.push("none".into());
     }
-    words.extend(paint);
+    out.extend(paint);
     if !tx {
-        words.extend(["tx".into(), "none".into()]);
-        return Ok(words.join(" "));
+        out.extend(["tx".into(), "none".into()]);
+        return Ok(out.join(" "));
     }
-    words.push("clip".into());
+    out.push("clip".into());
     match clip {
-        Some(c) => words.extend(c.iter().map(|v| num(*v))),
-        None => words.push("none".into()),
+        Some(c) => out.extend(c),
+        None => out.push("none".into()),
     }
     if runs.is_empty() {
-        words.extend(["text".into(), "none".into()]);
-        return Ok(words.join(" "));
+        out.extend(["text".into(), "none".into()]);
+        return Ok(out.join(" "));
     }
     if colors.len() != 1 {
         return Err(fail("text in more than one color"));
     }
     let (op, comps) = colors.pop().unwrap();
-    words.extend(["color".into(), text(&op).to_string()]);
-    words.extend(comps.iter().map(|v| num(*v)));
-    words.extend(runs);
-    Ok(words.join(" "))
+    out.extend(["color".into(), text(&op).to_string()]);
+    out.extend(comps);
+    out.extend(runs);
+    Ok(out.join(" "))
 }
 
 #[derive(Clone)]
@@ -359,7 +367,7 @@ pub fn items(content: &[u8]) -> Result<String> {
         operands
             .iter()
             .map(|v| match v {
-                Value::Num(n) => f32(*n),
+                Value::Num(n, _) => f32(*n),
                 _ => Err(fail(&format!("{count} numbers wanted"))),
             })
             .collect()
@@ -443,7 +451,7 @@ pub fn items(content: &[u8]) -> Result<String> {
         } else if op == b"j" {
             state.join = line_style(nums(&operands, 1)?[0]);
         } else if op == b"d" {
-            let (Some(Value::Array(dash)), Some(Value::Num(phase)), 2) =
+            let (Some(Value::Array(dash)), Some(Value::Num(phase, _)), 2) =
                 (operands.first(), operands.get(1), operands.len())
             else {
                 return Err(fail("`d` wants an array and a number"));
@@ -451,7 +459,7 @@ pub fn items(content: &[u8]) -> Result<String> {
             let dash = dash
                 .iter()
                 .map(|v| match v {
-                    Value::Num(n) => f32(*n),
+                    Value::Num(n, _) => f32(*n),
                     _ => Err(fail("a dash that isn't a number")),
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -539,7 +547,8 @@ pub fn items(content: &[u8]) -> Result<String> {
             let d = nums(&operands, 2)?;
             (x, y) = (f32(x + d[0])?, f32(y + d[1])?);
         } else if op == b"Tf" {
-            let (Some(Value::Name(name)), Some(Value::Num(s)), 2) = (operands.first(), operands.get(1), operands.len())
+            let (Some(Value::Name(name)), Some(Value::Num(s, _)), 2) =
+                (operands.first(), operands.get(1), operands.len())
             else {
                 return Err(fail("`Tf` wants a name and a number"));
             };
@@ -555,7 +564,7 @@ pub fn items(content: &[u8]) -> Result<String> {
                 size = f32(size * scale(&state.ctm)?)?;
             }
             // A `Tj` before any `Tf` is shown in no font: `%`, the empty
-            // word, at size 0, as `record` writes it.
+            // word, at size 0.
             items.push("text".into());
             items.extend(color_words(&state.fill));
             items.extend([
@@ -624,9 +633,29 @@ mod tests {
         ] {
             let content = format!("{word} J {word} j 0 0 m 1 1 l S");
             let stroke = format!("stroke G 0 w 1 cap {want} join {want} dash none phase 0 m 0 0 l 1 1");
-            assert_eq!(record(content.as_bytes()).unwrap(), format!("paint {stroke} tx none"), "{word}");
             assert_eq!(items(content.as_bytes()).unwrap(), format!("items {stroke}"), "{word}");
+            // `forms-ap` writes the word, whatever PDFium holds of it.
+            let written = format!("stroke G 0 w 1 cap {word} join {word} dash none phase 0 m 0 0 l 1 1");
+            assert_eq!(record(content.as_bytes()).unwrap(), format!("paint {written} tx none"), "{word}");
         }
+    }
+
+    /// `forms-ap` writes every number as the content writes it: never a
+    /// value read from it, so no spelling and no number past its C type is
+    /// read as some build of PDFium would read it. Each `Tj` has the `Td`s
+    /// since the text object began or the `Tj` before it, none or several.
+    #[test]
+    fn record_writes_each_numbers_word() {
+        let content = b"q 0.90 g 0 0 100 20.0 re f Q q 0 G 3000000000 w +.5 J 2 j [3 3.0] 0 d \
+            0 0 m 5- 5 l S Q /Tx BMC q 1 1 98 18 re W n BT 0.0 g 1 55.788 Td /Cour 4 Tf (AB) Tj \
+            0 -4.2039986 Td (C) Tj (D) Tj 1 2 Td 3 4 Td /Cour 99999999999 Tf (E) Tj ET Q EMC";
+        assert_eq!(
+            record(content).unwrap(),
+            "paint fill g 0.90 re 0 0 100 20.0 stroke G 0 w 3000000000 cap +.5 join 2 dash 3 3.0 phase 0 \
+             m 0 0 l 5- 5 clip 1 1 98 18 color g 0.0 font Cour size 4 td 1 55.788 codes AB \
+             font Cour size 4 td 0 -4.2039986 codes C font Cour size 4 codes D \
+             font Cour size 99999999999 td 1 2 td 3 4 codes E"
+        );
     }
 
     /// `Q` restores the text font and size `q` saved, with the rest of the
@@ -635,9 +664,9 @@ mod tests {
     #[test]
     fn q_saves_the_font() {
         let content = b"/Tx BMC q BT /Helv 5 Tf ET Q BT 0 g 2 3 Td (Hi) Tj ET EMC";
-        assert_eq!(record(content).unwrap(), "paint none clip none color g 0 font % size 0 at 2 3 codes Hi");
+        assert_eq!(record(content).unwrap(), "paint none clip none color g 0 font % size % td 2 3 codes Hi");
         assert_eq!(items(content).unwrap(), "items tx[ text g 0 font % size 0 at 2 3 codes Hi ]tx");
         let kept = b"/Tx BMC BT /Helv 5 Tf ET BT 0 g 2 3 Td (Hi) Tj ET EMC";
-        assert_eq!(record(kept).unwrap(), "paint none clip none color g 0 font Helv size 5 at 2 3 codes Hi");
+        assert_eq!(record(kept).unwrap(), "paint none clip none color g 0 font Helv size 5 td 2 3 codes Hi");
     }
 }
