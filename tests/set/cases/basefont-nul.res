@@ -1,0 +1,1 @@
+<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Cour#00ier /Encoding /WinAnsiEncoding >> >> >>

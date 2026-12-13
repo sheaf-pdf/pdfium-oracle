@@ -75,3 +75,4 @@ geom-width-infinite	gfx-geom	geom-width-infinite.pdf
 ap-font-restored-at-q	forms-ap	ap-font-restored-at-q.pdf
 ap-cap-join-past-int-and-byte	forms-ap	ap-cap-join-past-int-and-byte.pdf
 ap-all-obj-line-in-metadata	forms-ap-all	ap-all-obj-line-in-metadata.pdf
+basefont-nul	content	basefont-nul.content,basefont-nul.res

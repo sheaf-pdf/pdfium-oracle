@@ -46,8 +46,8 @@ pub static KINDS: &[Kind] = &[
     Kind {
         name: "content",
         inputs: &[need("content", "page 0's content stream"), may("res", "its /Resources (default << >>)")],
-        answer: "each page object in order: its type, matrix, a path's paint, segments and dash, an image's raw \
-                 data, a text's font, size and text, and each /MCID",
+        answer: "each page object in order: its type, a path's paint, matrix, segments and dash, an image's matrix \
+                 and raw data, a text's font, size and text, and each /MCID",
         ask: content,
     },
     Kind {

@@ -366,7 +366,7 @@ lists them from the registry in `src/kinds.rs`.
 
 | Kind | Files | Answer |
 |---|---|---|
-| `content` | `.content` [`.res`] | Page 0's objects in order: each one's type and matrix; a path's fill mode, stroke, segments and dash; an image's raw data; a text object's font, size and text; and each `/MCID`. |
+| `content` | `.content` [`.res`] | Page 0's objects in order: each one's type; a path's fill mode, stroke, matrix, segments and dash; an image's matrix and raw data; a text object's font (its base name whole, a NUL in it included), size and text; and each one's `/MCID`s. A text, shading or form object's matrix isn't given. |
 | `contents` | `.contents` `.objects` | As `content`, for a page whose `/Contents` is written as given, with objects from 4 up: shows which streams PDFium joined. |
 | `number`, `hex`, `literal`, `name` | `.word` | One token placed as an operand: the number PDFium reads (or `not-a-number`), the text a string shows, or whether a font name is found. |
 | `mediabox` | `.obj` [`.objects`] | Page 0's width and height with the `/MediaBox` given, or `no-page`. |
@@ -380,7 +380,7 @@ lists them from the registry in `src/kinds.rs`.
 | `gfx` | `.pdf` | Page 0's leaf objects in page space, forms walked: stroke styles and dashes, image quads, text render modes, top-level clip paths, and marked-content stacks. Then each non-generated character's origin. |
 | `gfx-text` | `.pdf` [`.queries`] | The text page's reading-order characters (generated line breaks, soft hyphens), `FPDFText_CountRects`, and each query's `FPDFText_FindStart` matches as logical indices. A query that is empty or starts with NUL (which PDFium matches without end), or that matches more than 65,536 times, is refused, as are flags an `unsigned long` can't hold. |
 | `annots` | `.pdf` | Page 0's annotations: subtype, flags, rect, border, strings, quad points, line, vertices, ink, and links' destinations and actions. A destination is its page, its view's number, and the view's numbers: an XYZ's three, each `null` where the array has none, or `unread` where PDFium can't read them (an array short of five); a FitR's four in the array's order, never sorted. |
-| `annots-flatten-display`, `annots-flatten-print` | `.pdf` | `FPDFPage_Flatten`'s status, the annotations left, and each path in page space. |
+| `annots-flatten-display`, `annots-flatten-print` | `.pdf` | `FPDFPage_Flatten`'s status, the annotations left, and each path in page space, the page loaded again; `no-page` in place of the rest where it doesn't load again. |
 | `outlines` | `.pdf` | Each bookmark, depth first: depth, title, count, style, color, destination page and action. |
 | `labels` | `.pdf` | The page count, then each page's `FPDF_GetPageLabel`. |
 | `attachments` | `.pdf` | Each embedded file's name, description, subtype, relationship and data, or `unreadable`. A text PDFium gives none of (a description or relationship where the file specification is a string) is `null`, an empty one `%`. |

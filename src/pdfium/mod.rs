@@ -99,16 +99,9 @@ impl Drop for Doc<'_> {
 impl Doc<'_> {
     /// Page `index`, None where it doesn't load.
     fn page(&self, index: c_int) -> Option<Page<'_>> {
-        let page = self.page_or_null(index);
-        (!page.handle.is_null()).then_some(page)
-    }
-
-    /// Page `index`, its handle null where it doesn't load (which PDFium's
-    /// functions take, as pdfium.py let them).
-    fn page_or_null(&self, index: c_int) -> Page<'_> {
         // SAFETY: the document is open.
         let handle = unsafe { self.b.FPDF_LoadPage(self.handle, index) };
-        Page { b: self.b, handle, _doc: PhantomData }
+        (!handle.is_null()).then_some(Page { b: self.b, handle, _doc: PhantomData })
     }
 }
 
@@ -213,6 +206,18 @@ fn u16_text(get: impl Fn(*mut c_void, c_ulong) -> c_ulong) -> Option<Vec<u8>> {
 fn device_size(v: f64) -> Option<c_int> {
     let r = v.round_ties_even();
     (r.is_finite() && r <= c_int::MAX as f64).then(|| (r as i64).max(1) as c_int)
+}
+
+/// `annots-flatten-*`'s items: the flatten's status, then the annotations
+/// the page has left when loaded again and each of its paths; or
+/// `no-page` where it doesn't load again, never read (as pdfium.py read
+/// the null page PDFium then gives) as a page with no annotations and no
+/// objects.
+fn flattened(status: c_int, reloaded: Option<(c_int, Vec<String>)>) -> Vec<String> {
+    match reloaded {
+        None => vec![format!("status {status} no-page")],
+        Some((left, paths)) => std::iter::once(format!("status {status} rem {left}")).chain(paths).collect(),
+    }
 }
 
 /// What `get` writes into a buffer of the size it first asks, as bytes,
@@ -323,8 +328,10 @@ impl Lib {
                 if k != 0 {
                     b.FPDFFont_GetBaseFontName(font, name.as_mut_ptr() as *mut _, k as _);
                 }
-                // ctypes' `.value`: the bytes up to the first NUL.
-                let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())];
+                // Every byte PDFium gives but the NUL that ends them: a
+                // name's own NULs (`/Cour#00ier`) among them, where ctypes'
+                // `.value` stopped at the first.
+                let name = &name[..k.saturating_sub(1)];
                 let n = b.FPDFTextObj_GetText(o, tp, null_mut(), 0) as usize;
                 let mut text = vec![0u8; n.max(2)];
                 b.FPDFTextObj_GetText(o, tp, text.as_mut_ptr() as *mut FPDF_WCHAR, n as c_ulong);
@@ -975,18 +982,19 @@ impl Lib {
                 }
             }
         }
-        // SAFETY: each handle is used while its document and page are open;
-        // PDFium takes a null page where the reload fails, as pdfium.py let it.
+        // SAFETY: each handle is used while its document and page are open.
         unsafe {
             let status = b.FPDFPage_Flatten(page.handle, print as c_int);
             drop(page);
-            let page = doc.page_or_null(0);
-            let rem = b.FPDFPage_GetAnnotCount(page.handle);
-            let mut items = vec![format!("status {status} rem {rem}")];
-            for i in 0..b.FPDFPage_CountObjects(page.handle) {
-                walk(self, b.FPDFPage_GetObject(page.handle, i), &IDENTITY, &mut items);
-            }
-            Some(items)
+            let reloaded = doc.page(0).map(|page| {
+                let left = b.FPDFPage_GetAnnotCount(page.handle);
+                let mut paths = Vec::new();
+                for i in 0..b.FPDFPage_CountObjects(page.handle) {
+                    walk(self, b.FPDFPage_GetObject(page.handle, i), &IDENTITY, &mut paths);
+                }
+                (left, paths)
+            });
+            Some(flattened(status, reloaded))
         }
     }
 
@@ -1210,6 +1218,18 @@ impl Lib {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A flattened page that doesn't load again is said so, not read as
+    /// one with nothing left.
+    #[test]
+    fn a_page_that_does_not_load_again_is_said_so() {
+        assert_eq!(flattened(1, None), ["status 1 no-page"]);
+        assert_eq!(flattened(1, Some((0, Vec::new()))), ["status 1 rem 0"]);
+        assert_eq!(
+            flattened(2, Some((1, vec!["path fill 2 stroke 0 m 0 0".into()]))),
+            ["status 2 rem 1", "path fill 2 stroke 0 m 0 0"]
+        );
+    }
 
     /// A device size rounded half to even and at least 1; none past a C
     /// int, or for a size that is no number.
