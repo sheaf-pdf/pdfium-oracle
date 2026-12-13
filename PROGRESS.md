@@ -67,7 +67,7 @@ README's `pages` row, `cmyk-lut --table`, and `ask`'s KIND and FILES help.
    reads 474 files.
 8. **`examples/ccitt`:** ccitt's config, its pins simplified with `exclude`
    as ccitt's now are.
-9. **README install:** the local install beside the public one.
+9. **README install:** the install from a clone beside the one from the tag.
 
 ## Checked for v0.1.0 (scratch, not in this repo)
 

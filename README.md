@@ -17,17 +17,16 @@ depends on none of the code it checks.
 
 ## Install
 
-The repository isn't public yet. From a clone, or a checkout of a tag:
-
-```sh
-cargo install --locked --path .
-cargo install --locked --git file:///path/to/pdfium-oracle --tag v0.1.0
-```
-
-Once it is public:
+From its tag:
 
 ```sh
 cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.0
+```
+
+Or from a clone:
+
+```sh
+cargo install --locked --path .
 ```
 
 It needs Rust 1.92 or later. `cases` runs `python3` for sets whose
