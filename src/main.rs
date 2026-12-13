@@ -34,9 +34,10 @@ use set::Set;
 #[derive(Parser)]
 #[command(name = "pdfium-oracle", version)]
 struct Cli {
-    /// The consumer's config; its lock, pdfium-oracle.lock, is beside it.
-    #[arg(long, global = true, default_value = "pdfium-oracle.toml")]
-    config: PathBuf,
+    /// The consumer's config, ./pdfium-oracle.toml by default; its lock,
+    /// pdfium-oracle.lock, is beside it.
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -361,7 +362,11 @@ fn main() -> ExitCode {
 
 /// The command run: whether it passed.
 fn run(cli: Cli) -> Result<bool> {
-    let loaded = Loaded::load(&cli.config)?;
+    let loaded = match &cli.config {
+        Some(path) if !path.is_file() => bail!("no config at {}", path.display()),
+        Some(path) => Loaded::load(path)?,
+        None => Loaded::load(Path::new("pdfium-oracle.toml"))?,
+    };
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     match cli.command {
@@ -427,7 +432,7 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             }
             if !write && loaded.config.is_some() && loaded.lock.is_some() {
-                for line in pins::check(&loaded, &all_sets(&loaded)?, &loaded.lock()?.build)? {
+                for line in pins::check(&loaded, &all_sets(&loaded)?, &loaded.lock()?.build)?.0 {
                     writeln!(out, "{line}")?;
                     failed += 1;
                 }
@@ -436,14 +441,14 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Command::Pins => {
             let build = &loaded.lock()?.build;
-            let wrong = pins::check(&loaded, &all_sets(&loaded)?, build)?;
+            let (wrong, files) = pins::check(&loaded, &all_sets(&loaded)?, build)?;
             for line in &wrong {
                 writeln!(out, "{line}")?;
             }
             if wrong.is_empty() {
-                writeln!(out, "pins: every pin names chromium/{build}")?;
+                writeln!(out, "pins: {files} files read, every pin chromium/{build}")?;
             } else {
-                writeln!(out, "pins: {} not as the pin, chromium/{build}", wrong.len())?;
+                writeln!(out, "pins: {files} files read, {} not as the pin, chromium/{build}", wrong.len())?;
             }
             Ok(wrong.is_empty())
         }

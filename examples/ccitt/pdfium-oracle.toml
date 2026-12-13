@@ -1,0 +1,12 @@
+# pdfium-oracle's config for ccitt: its one set, the `fax` kind's cases,
+# and the pin check's files.
+
+[[set]]
+path = "tests/pdfium"
+
+[pins]
+# Each `as of chromium/N` in the docs, sources and tests names the locked
+# build (CHANGELOG.md, a history, keeps the build each entry was at).
+check = ["README.md", "COMPARISON.md", "src/**/*.rs", "tests/**/*.rs"]
+# And at least one of them says which build PDFium's reading is as of.
+named = [["README.md", "COMPARISON.md", "src/**/*.rs"]]

@@ -12,12 +12,12 @@ use regex::Regex;
 use crate::config::Loaded;
 use crate::set::{Set, recorded_build};
 
-/// The files a glob matches from the config's folder, sorted.
+/// The files a glob matches from the config's root, sorted.
 fn matched(loaded: &Loaded, pattern: &str) -> Result<Vec<PathBuf>> {
-    let full = loaded.root.join(pattern);
-    let full = full.to_str().with_context(|| format!("{pattern}: not UTF-8"))?;
+    let root = loaded.root.to_str().with_context(|| format!("{}: not UTF-8", loaded.root.display()))?;
+    let full = format!("{}/{pattern}", glob::Pattern::escape(root));
     let mut out = Vec::new();
-    for entry in glob::glob(full).with_context(|| format!("the glob {pattern}"))? {
+    for entry in glob::glob(&full).with_context(|| format!("the glob {pattern}"))? {
         let path = entry?;
         if path.is_file() {
             out.push(path);
@@ -27,7 +27,7 @@ fn matched(loaded: &Loaded, pattern: &str) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-/// A path as the report writes it: from the config's folder.
+/// A path as the report writes it: from the config's root.
 fn shown(loaded: &Loaded, path: &Path) -> String {
     path.strip_prefix(&loaded.root).unwrap_or(path).display().to_string()
 }
@@ -41,8 +41,9 @@ fn claims(text: &str) -> Vec<String> {
     claim.captures_iter(&words).map(|c| c[1].to_string()).collect()
 }
 
-/// What's wrong, each a line; nothing where every pin agrees with `build`.
-pub fn check(loaded: &Loaded, sets: &[Set], build: &str) -> Result<Vec<String>> {
+/// What's wrong, each a line, nothing where every pin agrees with `build`;
+/// and how many files were read.
+pub fn check(loaded: &Loaded, sets: &[Set], build: &str) -> Result<(Vec<String>, usize)> {
     let config = loaded.config()?;
     let mut wrong = Vec::new();
     for set in sets {
@@ -85,7 +86,7 @@ pub fn check(loaded: &Loaded, sets: &[Set], build: &str) -> Result<Vec<String>> 
             }
         }
     }
-    Ok(wrong)
+    Ok((wrong, files.len()))
 }
 
 #[cfg(test)]

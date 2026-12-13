@@ -10,6 +10,10 @@ use serde::Deserialize;
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// The folder the sets' paths and the pin check's globs are from, from
+    /// the config's: the config's own folder by default.
+    #[serde(default)]
+    pub root: Option<PathBuf>,
     /// The sets, each a folder of cases.
     #[serde(default, rename = "set")]
     pub sets: Vec<SetConfig>,
@@ -24,10 +28,11 @@ pub struct Config {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetConfig {
-    /// The set's folder, from the config's.
+    /// The set's folder, from the root.
     pub path: PathBuf,
     /// How its cases are written: `"python"` (the default), its `cases.py`
-    /// through the shim, or a command, run in the set's folder with the
+    /// through the shim, run from the root, or a command, run in the set's
+    /// folder with the
     /// folder to write into as its last argument.
     #[serde(default)]
     pub generator: Generator,
@@ -61,7 +66,7 @@ impl Generator {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pins {
-    /// Globs, from the config's folder: every `as of chromium/N` in the
+    /// Globs, from the root: every `as of chromium/N` in the
     /// files they match names the locked build.
     #[serde(default)]
     pub check: Vec<String>,
@@ -75,7 +80,7 @@ pub struct Pins {
 #[serde(deny_unknown_fields)]
 pub struct CmykLut {
     /// The Rust table of PDFium's 9x9x9x9 DeviceCMYK grid, from the
-    /// config's folder.
+    /// root.
     pub table: PathBuf,
 }
 
@@ -113,10 +118,13 @@ pub const REPOSITORY: &str = "bblanchon/pdfium-binaries";
 /// The Linux x64 archive's name where no lock names one.
 pub const LINUX_X64: &str = "pdfium-linux-x64.tgz";
 
-/// A config, its lock and the folder they're in. Both files are optional:
-/// a command that needs what's missing says so.
+/// A config, its lock, and the folder its paths are from. Both files are
+/// optional: a command that needs what's missing says so.
 pub struct Loaded {
+    /// The folder the config's paths are from.
     pub root: PathBuf,
+    /// The folder the config and its lock are in.
+    pub dir: PathBuf,
     pub path: PathBuf,
     pub config: Option<Config>,
     pub lock: Option<Lock>,
@@ -124,17 +132,21 @@ pub struct Loaded {
 
 impl Loaded {
     pub fn load(path: &Path) -> Result<Loaded> {
-        let root = match path.parent() {
+        let dir = match path.parent() {
             Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
             _ => PathBuf::from("."),
         };
-        let config = if path.exists() {
+        let config: Option<Config> = if path.exists() {
             let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
             Some(toml::from_str(&text).with_context(|| format!("reading {}", path.display()))?)
         } else {
             None
         };
-        let lock_path = root.join("pdfium-oracle.lock");
+        let root = match config.as_ref().and_then(|c| c.root.as_ref()) {
+            Some(r) => dir.join(r),
+            None => dir.clone(),
+        };
+        let lock_path = dir.join("pdfium-oracle.lock");
         let lock = if lock_path.exists() {
             let text =
                 std::fs::read_to_string(&lock_path).with_context(|| format!("reading {}", lock_path.display()))?;
@@ -146,7 +158,7 @@ impl Loaded {
         } else {
             None
         };
-        Ok(Loaded { root, path: path.to_path_buf(), config, lock })
+        Ok(Loaded { root, dir, path: path.to_path_buf(), config, lock })
     }
 
     pub fn config(&self) -> Result<&Config> {
@@ -154,10 +166,10 @@ impl Loaded {
     }
 
     pub fn lock(&self) -> Result<&Lock> {
-        self.lock.as_ref().with_context(|| format!("no lock at {}", self.root.join("pdfium-oracle.lock").display()))
+        self.lock.as_ref().with_context(|| format!("no lock at {}", self.dir.join("pdfium-oracle.lock").display()))
     }
 
-    /// A path from the config's folder.
+    /// A path from the root.
     pub fn at(&self, path: &Path) -> PathBuf {
         if path.is_absolute() { path.to_path_buf() } else { self.root.join(path) }
     }

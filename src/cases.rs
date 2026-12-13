@@ -15,7 +15,7 @@ use crate::set::{Set, read_cases};
 /// The shim that runs a `python` set's cases.py and writes its cases.
 pub const SHIM: &str = include_str!("../shim/write_cases.py");
 
-/// The set's generator, run from the config's folder (a command, from the
+/// The set's generator, run from the config's root (a command, from the
 /// set's), writing the set into `out`; then its names held unique.
 pub fn generate(loaded: &Loaded, set: &Set, generator: &Generator, out: &Path) -> Result<()> {
     let folder = std::path::absolute(&set.folder)?;

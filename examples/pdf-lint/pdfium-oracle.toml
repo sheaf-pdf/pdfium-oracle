@@ -1,0 +1,68 @@
+# pdfium-oracle's config for pdf-lint: the crates' PDFium sets, each a
+# crate's tests/pdfium with its cases.py, and the pin check's files.
+
+[[set]]
+path = "crates/pdf-tokenizer/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-objects/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-structure/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-content-streams/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-semantics/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-color/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-fonts/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-gfx/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-annots/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-forms/tests/pdfium"
+
+[[set]]
+path = "crates/pdf-linearize/tests/pdfium"
+
+[pins]
+# Every crate's README, sources and tests: each `as of chromium/N` names
+# the locked build.
+check = ["crates/*/README.md", "crates/*/src/**/*.rs", "crates/*/tests/**/*.rs"]
+# Each set's crate, and each crate that emulates or scores against PDFium,
+# says which build it reads as: pdf-raster-oracle anywhere, the others in
+# their README.
+named = [
+    ["crates/pdf-tokenizer/README.md"],
+    ["crates/pdf-objects/README.md"],
+    ["crates/pdf-structure/README.md"],
+    ["crates/pdf-content-streams/README.md"],
+    ["crates/pdf-semantics/README.md"],
+    ["crates/pdf-color/README.md"],
+    ["crates/pdf-fonts/README.md"],
+    ["crates/pdf-gfx/README.md"],
+    ["crates/pdf-annots/README.md"],
+    ["crates/pdf-forms/README.md"],
+    ["crates/pdf-linearize/README.md"],
+    ["crates/pdf-images/README.md"],
+    ["crates/pdf-raster/README.md"],
+    ["crates/pdfs/README.md"],
+    [
+        "crates/pdf-raster-oracle/README.md",
+        "crates/pdf-raster-oracle/src/**/*.rs",
+        "crates/pdf-raster-oracle/tests/**/*.rs",
+    ],
+]
+
+# pdf-color's table of PDFium's unprofiled DeviceCMYK grid (`cmyk-lut`).
+[cmyk-lut]
+table = "crates/pdf-color/src/cmyk_lut.rs"
