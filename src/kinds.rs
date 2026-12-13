@@ -200,7 +200,8 @@ pub static KINDS: &[Kind] = &[
     Kind {
         name: "annots-flatten-display",
         inputs: PDF,
-        answer: "FPDFPage_Flatten(FLAT_NORMALDISPLAY)'s status, the annotations left, and each path in page space",
+        answer: "FPDFPage_Flatten(FLAT_NORMALDISPLAY)'s status, the annotations left, and each path in page space, \
+                 or no-page where it doesn't load again",
         ask: flatten,
     },
     Kind {
