@@ -1,0 +1,125 @@
+name: pdfium-oracle
+description: >-
+  Install pdfium-oracle from its release, its SHA-256 and attestation
+  verified, and fetch the PDFium build the consumer's lock pins.
+author: sheaf-pdf
+
+inputs:
+  version:
+    description: >-
+      The tool's version, X.Y.Z. By default, the `tool` that
+      pdfium-oracle.lock names in the working directory.
+    required: false
+    default: ""
+  working-directory:
+    description: Where the consumer's pdfium-oracle.toml and .lock are.
+    required: false
+    default: "."
+  fetch:
+    description: >-
+      Whether to fetch the locked PDFium build into target/ ("true" or
+      "false").
+    required: false
+    default: "true"
+  token:
+    description: >-
+      The token gh reads the release and the attestations with. It reaches
+      the download and the fetch alone: no process that binds PDFium has it.
+    required: false
+    default: ${{ github.token }}
+  archive:
+    description: >-
+      A release archive already on disk, with its .sha256 beside it, in place
+      of the download: for the tool's own release workflow.
+    required: false
+    default: ""
+
+outputs:
+  version:
+    description: The version installed.
+    value: ${{ steps.version.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: The version
+      id: version
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" != Linux ] || [ "$RUNNER_ARCH" != X64 ]; then
+          echo "::error::pdfium-oracle's releases are for Linux x64 alone"
+          exit 1
+        fi
+        version="$VERSION"
+        if [ -z "$version" ]; then
+          if [ ! -f pdfium-oracle.lock ]; then
+            echo "::error::no version given, and no pdfium-oracle.lock in $PWD to name one"
+            exit 1
+          fi
+          version=$(sed -n 's/^tool[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' pdfium-oracle.lock | head -n 1)
+          if [ -z "$version" ]; then
+            echo "::error::pdfium-oracle.lock names no tool version (tool = \"X.Y.Z\")"
+            exit 1
+          fi
+        fi
+        if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+          echo "::error::$version isn't a pdfium-oracle version, X.Y.Z"
+          exit 1
+        fi
+        build=""
+        if [ -f pdfium-oracle.lock ]; then
+          build=$(sed -n 's/^build[[:space:]]*=[[:space:]]*"\([0-9]*\)".*/\1/p' pdfium-oracle.lock | head -n 1)
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "build=$build" >> "$GITHUB_OUTPUT"
+
+    - name: Download, verify and install pdfium-oracle ${{ steps.version.outputs.version }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        VERSION: ${{ steps.version.outputs.version }}
+        ARCHIVE: ${{ inputs.archive }}
+        REPOSITORY: sheaf-pdf/pdfium-oracle
+      run: |
+        set -euo pipefail
+        stem="pdfium-oracle-v$VERSION-x86_64-unknown-linux-gnu"
+        dir="$RUNNER_TEMP/pdfium-oracle-$VERSION"
+        rm -rf "$dir"
+        mkdir -p "$dir/download"
+        if [ -n "$ARCHIVE" ]; then
+          if [ "$(basename "$ARCHIVE")" != "$stem.tar.gz" ]; then
+            echo "::error::$ARCHIVE isn't $stem.tar.gz"
+            exit 1
+          fi
+          cp "$ARCHIVE" "$ARCHIVE.sha256" "$dir/download/"
+        else
+          gh release download "v$VERSION" --repo "$REPOSITORY" --dir "$dir/download" \
+            --pattern "$stem.tar.gz" --pattern "$stem.tar.gz.sha256"
+        fi
+        (cd "$dir/download" && sha256sum --check --strict "$stem.tar.gz.sha256")
+        # Built and attested by the release workflow, and by no other.
+        gh attestation verify "$dir/download/$stem.tar.gz" --repo "$REPOSITORY" \
+          --signer-workflow "$REPOSITORY/.github/workflows/release.yml"
+        tar -xzf "$dir/download/$stem.tar.gz" -C "$dir" --no-same-owner
+        "$dir/$stem/pdfium-oracle" --version
+        echo "$dir/$stem" >> "$GITHUB_PATH"
+
+    - name: The locked PDFium build, from the cache
+      if: inputs.fetch == 'true' && steps.version.outputs.build != ''
+      uses: actions/cache@v6
+      with:
+        # Held to the lock's SHA-256s at every use, whatever the cache holds.
+        path: ${{ inputs.working-directory }}/target/pdfium-${{ steps.version.outputs.build }}
+        key: pdfium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/pdfium-oracle.lock', inputs.working-directory)) }}
+
+    - name: Fetch the locked PDFium build
+      if: inputs.fetch == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: pdfium-oracle fetch

@@ -17,7 +17,18 @@ depends on none of the code it checks.
 
 ## Install
 
-From its tag:
+Each release holds the Linux x86_64 binary, built and attested by the
+release workflow. To download and verify it:
+
+```sh
+gh release download v0.1.0 --repo sheaf-pdf/pdfium-oracle --pattern '*.tar.gz*'
+sha256sum --check pdfium-oracle-v0.1.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+gh attestation verify pdfium-oracle-v0.1.0-x86_64-unknown-linux-gnu.tar.gz \
+  --repo sheaf-pdf/pdfium-oracle --signer-workflow sheaf-pdf/pdfium-oracle/.github/workflows/release.yml
+tar -xzf pdfium-oracle-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+```
+
+Or build it from its tag:
 
 ```sh
 cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.0
@@ -305,6 +316,7 @@ exclude = ["CHANGELOG.md", "vendor"]
 ```toml
 build = "8152"
 repository = "bblanchon/pdfium-binaries"
+tool = "0.1.0"
 
 [archive.linux-x64]
 name = "pdfium-linux-x64.tgz"
@@ -316,6 +328,12 @@ library_sha256 = "66e304f9bdcbab0ffcf20f50bd045ff64741f868c035c14fe717d9f59e628d
 which the locked build's library is held to at every use. A lock without
 it binds nothing: `fetch` says the SHA-256 to add. `name` is a plain file
 name.
+
+`tool` is the pdfium-oracle version the records are the answers of. Like
+the build, it is shared by every repository kept in step with PDFium, since
+a version may correct an answer (see "When an answer changes"). `record`
+refuses to write with another version, `check` and `run` warn, and the
+action installs this one. A lock without it holds no version.
 
 [examples/pdf-lint](examples/pdf-lint) and [examples/ccitt](examples/ccitt)
 hold each repository's full config and lock.
@@ -400,24 +418,44 @@ build.
 
 ## In CI
 
-A consumer's CI job installs the tool at a tag, fetches the locked build
-with a token for gh, and runs the checks without it:
+The repository is an action. It installs the version the consumer's lock
+names (or `version`), its SHA-256 and attestation verified, and fetches
+the locked build with a token for gh, from the cache where an earlier run
+left it. The checks then run without the token:
 
 ```yaml
 permissions:
   contents: read
 steps:
-  - run: cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.0
-  - run: pdfium-oracle fetch
-    env:
-      GH_TOKEN: ${{ github.token }}
+  - uses: actions/checkout@v7
+    with:
+      persist-credentials: false
+  - uses: sheaf-pdf/pdfium-oracle@v0.1.0
   - run: pdfium-oracle check && pdfium-oracle cases
 ```
+
+Its inputs are `version`, `working-directory` (where the config and lock
+are), `fetch` (`"false"` to skip the build) and `token`. Pin the action to
+the tag of the version the lock names, or to that tag's commit.
 
 `github.token` under `contents: read` is enough for `gh attestation
 verify`: the tool's own CI verifies its pinned build this way. Where gh
 can't verify, the locked build is still held to the lock's SHA-256s, and
 `fetch` says why the attestation wasn't verified.
+
+Without the action, a job can install the tool from its tag with `cargo
+install`, then run `pdfium-oracle fetch` with `GH_TOKEN` set in that step
+alone.
+
+## Releases
+
+A release is an annotated tag `vX.Y.Z`, the manifest's version and the
+repository's own lock's `tool`. Its message is the release's notes. A
+version that changes an answer at the same build names every kind and case
+that moves, and why. The release workflow builds the binary on the oldest
+supported Ubuntu runner, runs `just ci`, attests the archive, tries the
+action on it, makes the release, then tries the action again from the
+release. Run by hand, the workflow does all but the release.
 
 ## Checking the tool
 

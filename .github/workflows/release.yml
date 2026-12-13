@@ -1,0 +1,139 @@
+name: Release
+
+# A tag `vX.Y.Z` (the manifest's version) builds the Linux x64 binary, runs
+# every check on it, attests it, tries the action on it, and makes the
+# release, its notes the tag's message. Run by hand, it does all but the
+# release: the archive and its attestation are the run's artifact alone.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build, check and attest
+    # The oldest supported runner, for the oldest glibc the binary needs.
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      stem: ${{ steps.version.outputs.stem }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: dtolnay/rust-toolchain@1.92
+      - run: rustup default stable
+      - uses: extractions/setup-just@v4
+      - name: The version, the tag's where a tag ran this
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[0].version')
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, and the manifest's version is $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "stem=pdfium-oracle-v$version-x86_64-unknown-linux-gnu" >> "$GITHUB_OUTPUT"
+      # The token is this step's alone, as in CI.
+      - name: Fetch the pinned PDFium
+        run: just pdfium
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Checks
+        run: just ci
+      - name: The archive and its SHA-256
+        env:
+          STEM: ${{ steps.version.outputs.stem }}
+        run: |
+          cargo build --release --locked
+          mkdir -p "dist/$STEM"
+          cp target/release/pdfium-oracle LICENSE-APACHE LICENSE-MIT README.md "dist/$STEM/"
+          # The same bytes from the same tree: sorted names, no owners, and
+          # the last commit's time.
+          tar -C dist --sort=name --owner=0 --group=0 --numeric-owner \
+            --mtime="@$(git log -1 --format=%ct)" -cf - "$STEM" | gzip -n > "dist/$STEM.tar.gz"
+          (cd dist && sha256sum "$STEM.tar.gz" > "$STEM.tar.gz.sha256")
+          cat "dist/$STEM.tar.gz.sha256"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/${{ steps.version.outputs.stem }}.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/${{ steps.version.outputs.stem }}.tar.gz
+            dist/${{ steps.version.outputs.stem }}.tar.gz.sha256
+          if-no-files-found: error
+
+  try:
+    name: The action, on the archive built
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - uses: ./
+        with:
+          version: ${{ needs.build.outputs.version }}
+          archive: ${{ runner.temp }}/release/${{ needs.build.outputs.stem }}.tar.gz
+      - name: The installed binary asks the repository's own set
+        run: |
+          pdfium-oracle --version
+          pdfium-oracle check
+
+  release:
+    name: Release
+    needs: [build, try]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      - name: The release, its notes the tag's message
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "pdfium-oracle $GITHUB_REF_NAME" --notes-from-tag dist/*
+
+  installed:
+    name: The action, from the release
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The version from the repository's own lock, as a consumer's.
+      - uses: ./
+      - name: The installed binary asks the repository's own set
+        run: |
+          pdfium-oracle --version
+          pdfium-oracle check
