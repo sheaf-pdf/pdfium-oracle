@@ -1,9 +1,12 @@
 # The PDFium build the answers are recorded at: pdfium-binaries' chromium/8152,
 # its Linux x64 archive at this SHA-256, its provenance attested by the
-# repository's GitHub workflow (`gh attestation verify --repo`).
+# repository's GitHub workflow (`gh attestation verify --repo`), and the
+# library the archive holds (lib/libpdfium.so), which is held to its SHA-256
+# each time it is bound.
 build = "8152"
 repository = "bblanchon/pdfium-binaries"
 
 [archive.linux-x64]
 name = "pdfium-linux-x64.tgz"
 sha256 = "384ab5c51882408a143a21f9c14dcd2caf1f75280ae41c554d0489b46c3dba9f"
+library_sha256 = "66e304f9bdcbab0ffcf20f50bd045ff64741f868c035c14fe717d9f59e628dae"

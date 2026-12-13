@@ -9,7 +9,7 @@ use anyhow::{Result, bail};
 use crate::ap;
 use crate::fmt::{esc, f32, num};
 use crate::pdfium::Saved;
-use crate::saved::{Objects, Value};
+use crate::saved::{DEPTH, Objects, Value};
 
 /// pdfium.py's `_form_saved` `get`: references followed until a value; one
 /// that goes round is none.
@@ -248,20 +248,25 @@ pub fn forms_press(saved: &Saved, presses: &[i64]) -> Result<Vec<String>> {
     let form = if catalog.len() == 1 { get(&objects, catalog[0].get(b"AcroForm")) } else { None };
     if let Some(form @ Value::Dict(_)) = form {
         let mut seen = HashSet::new();
-        walk(&objects, form.get(b"Fields"), b"", &mut seen, &mut out)?;
+        walk(&objects, form.get(b"Fields"), b"", 0, &mut seen, &mut out)?;
     }
     Ok(out)
 }
 
 /// pdfium.py's `forms_press` `walk`: each field under `refs`, its name
-/// after `prefix`, each reference walked once.
+/// after `prefix`, each reference walked once, `depth` fields in. Python
+/// stopped its recursion at about 1,000 calls: so does this, at DEPTH.
 fn walk(
     objects: &Objects,
     refs: Option<&Value>,
     prefix: &[u8],
+    depth: usize,
     seen: &mut HashSet<u64>,
     out: &mut Vec<String>,
 ) -> Result<()> {
+    if depth > DEPTH {
+        bail!("forms-press: fields nest deeper than {DEPTH} (as pdfium.py's walk, Python's recursion limit)");
+    }
     // `for ref in get(refs) or []`: an array's elements; anything else
     // Python iterates gives nothing that is a dictionary, but a number,
     // which it can't iterate.
@@ -295,7 +300,7 @@ fn walk(
         if part.is_some() {
             out.push(format!("field {} v {}", esc(&name), value_word(get(objects, node.get(b"V")).as_ref())));
         }
-        walk(objects, node.get(b"Kids"), &name, seen, out)?;
+        walk(objects, node.get(b"Kids"), &name, depth + 1, seen, out)?;
     }
     Ok(())
 }
@@ -316,5 +321,28 @@ mod tests {
         assert_eq!(value_word(Some(&Value::Name(b"Yes#20No".to_vec()))), "/Yes%20No");
         assert_eq!(value_word(Some(&Value::Str(b"a b".to_vec()))), "(a%20b)");
         assert_eq!(value_word(Some(&Value::Num(1.0))), "other");
+    }
+
+    /// Fields `n` deep, each the one before's only kid.
+    fn chain(n: usize) -> Objects {
+        let mut data = Vec::new();
+        for i in 1..=n {
+            data.extend_from_slice(format!("{i} 0 obj\n<< /T (f) /Kids [{} 0 R] >>\nendobj\n", i + 1).as_bytes());
+        }
+        Objects::read(&data).unwrap()
+    }
+
+    #[test]
+    fn fields_nested_past_the_depth_are_refused() {
+        crate::saved::tests::on_the_tools_stack(fields_nested);
+    }
+
+    fn fields_nested() {
+        let fields = Value::Array(vec![Value::Ref(1, 0)]);
+        let mut out = Vec::new();
+        walk(&chain(DEPTH), Some(&fields), b"", 0, &mut HashSet::new(), &mut out).unwrap();
+        assert_eq!(out.len(), DEPTH);
+        let e = walk(&chain(DEPTH + 2), Some(&fields), b"", 0, &mut HashSet::new(), &mut Vec::new()).unwrap_err();
+        assert!(e.to_string().contains("nest deeper than 1000"), "{e}");
     }
 }

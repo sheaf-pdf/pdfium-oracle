@@ -8,6 +8,7 @@ attachments-absent	none
 attachments-uf-desc-subtype-relationship	att 0 name unicode.txt desc Readme%20note sub text/plain rel Source data hello ; att 1 name data.xml desc % sub % rel Data data unreadable
 one-page	linearized 1 doc 1 open 1020 count 1 first 0 ; page 0 1 took 0 width 100 ; got 1020 of 1020
 encrypted-qpdf-rc4	linearized 1 doc 1 open 2560 count 8 first 0 ; page 0 1 took 0 width 100 ; page 1 1 took 972 width 101 ; page 2 1 took 0 width 102 ; page 3 stuck took 0 width 103 ; page 4 1 took 0 width 104 ; page 5 1 took 0 width 105 ; page 6 stuck took 0 width 106 ; page 7 1 took 0 width 107 ; got 3532 of 3532
+password-not-utf8	linearized 1 doc 1 open 2560 no-document got 2560 of 3532
 abbr-full-values	image matrix 1 0 0 1 0 0 raw a ; path fill 0 stroke 1 matrix 1 0 0 1 0 0 m 0 0 l 9 9 ; path fill 0 stroke 1 matrix 1 0 0 1 0 0 m 5 5 l 7 7
 res-names	image matrix 1 0 0 1 0 0 raw a ; path fill 0 stroke 1 matrix 1 0 0 1 0 0 m 0 0 l 9 9 ; path fill 0 stroke 1 matrix 1 0 0 1 0 0 m 5 5 l 7 7
 contents-stream	path fill 0 stroke 1 matrix 1 0 0 1 0 0 m 5 5 l 7 7
@@ -42,6 +43,7 @@ hex-space	text AB
 hex-letter-between	text AB
 info-title-hex-space	text AB
 info-title-by-reference	text abc
+info-tag-not-utf8	text %
 kids-plain	50 60
 kids-element-reference-to-reference	no-page
 labels-absent	count 2 : null ; null ; null

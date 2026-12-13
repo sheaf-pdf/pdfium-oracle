@@ -180,8 +180,20 @@ fn hex(data: &[u8]) -> Result<Vec<u8>> {
     Ok(kept.chunks(2).map(|p| u8::from_str_radix(std::str::from_utf8(p).unwrap(), 16).unwrap()).collect())
 }
 
+/// How deep a saved object may nest: pdfium.py's reading recursed, and
+/// Python stops a recursion at about 1,000 calls.
+pub const DEPTH: usize = 1000;
+
 /// The object at `data[i]` as PDFium saves one, and where it ends.
 pub fn value(data: &[u8], i: usize) -> Result<(Value, usize)> {
+    value_at(data, i, 0)
+}
+
+/// `value`, `depth` arrays and dictionaries in.
+fn value_at(data: &[u8], i: usize, depth: usize) -> Result<(Value, usize)> {
+    if depth > DEPTH {
+        bail!("a saved object nests deeper than {DEPTH} (as pdfium.py's reading, Python's recursion limit)");
+    }
     let mut i = skip(data, i);
     let rest = &data[i..];
     if rest.starts_with(b"<<") {
@@ -192,9 +204,9 @@ pub fn value(data: &[u8], i: usize) -> Result<(Value, usize)> {
             if data[i..].starts_with(b">>") {
                 return Ok((Value::Dict(out), i + 2));
             }
-            let (key, j) = value(data, i)?;
+            let (key, j) = value_at(data, i, depth + 1)?;
             let Value::Name(key) = key else { bail!("a dictionary's key isn't a name") };
-            let (v, j) = value(data, j)?;
+            let (v, j) = value_at(data, j, depth + 1)?;
             match out.iter_mut().find(|(k, _)| *k == key) {
                 Some(slot) => slot.1 = v,
                 None => out.push((key, v)),
@@ -211,7 +223,7 @@ pub fn value(data: &[u8], i: usize) -> Result<(Value, usize)> {
                 if data.get(i) == Some(&b']') {
                     return Ok((Value::Array(out), i + 1));
                 }
-                let (v, j) = value(data, i)?;
+                let (v, j) = value_at(data, i, depth + 1)?;
                 out.push(v);
                 i = j;
             }
@@ -357,6 +369,12 @@ pub fn content_tokens(data: &[u8]) -> Result<Vec<Value>> {
         }
         match data[i] {
             b'[' => {
+                // Arrays nested past DEPTH are refused: a value nested so
+                // deep is one the tool (and pdfium.py's reading of it) can't
+                // walk.
+                if stack.len() >= DEPTH {
+                    bail!("a saved content stream's arrays nest deeper than {DEPTH}");
+                }
                 stack.push(std::mem::take(&mut out));
                 i += 1;
             }
@@ -388,4 +406,38 @@ pub fn content_tokens(data: &[u8]) -> Result<Vec<Value>> {
         bail!("`[` with no `]`");
     }
     Ok(out)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// `depth` dictionaries, each the one before's /A.
+    fn nested(depth: usize) -> Vec<u8> {
+        let mut data = b"<< /A ".repeat(depth);
+        data.extend_from_slice(b"1");
+        data.extend_from_slice(&b" >>".repeat(depth));
+        data
+    }
+
+    /// `f` run on a thread with the stack the tool's own thread has.
+    pub fn on_the_tools_stack(f: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new().stack_size(crate::STACK).spawn(f).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn an_object_nested_past_the_depth_is_refused() {
+        on_the_tools_stack(nested_past_the_depth);
+    }
+
+    fn nested_past_the_depth() {
+        assert!(value(&nested(DEPTH), 0).is_ok());
+        let e = value(&nested(DEPTH + 1), 0).unwrap_err().to_string();
+        assert!(e.contains("nests deeper than 1000"), "{e}");
+        assert!(value(&b"[".repeat(100_000), 0).is_err());
+        assert!(content_tokens(&b"[".repeat(DEPTH)).unwrap_err().to_string().contains("`[` with no `]`"));
+        let e = content_tokens(&b"[".repeat(DEPTH + 1)).unwrap_err().to_string();
+        assert!(e.contains("nest deeper than 1000"), "{e}");
+        assert!(content_tokens(&b"<<".repeat(100_000)).is_err());
+    }
 }

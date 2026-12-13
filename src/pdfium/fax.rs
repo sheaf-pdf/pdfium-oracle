@@ -9,7 +9,7 @@ use std::ptr::null_mut;
 use anyhow::{Result, bail};
 use pdfium_render::prelude::*;
 
-use super::{Lib, TYPE_IMAGE, TYPE_PATH};
+use super::{Bindings, Lib, TYPE_IMAGE, TYPE_PATH};
 use crate::fmt::{LONG, fnv};
 use crate::pdf::{FAX_IMAGE, Page, fax_xobject, pdf};
 
@@ -22,6 +22,32 @@ const FPDF_RENDER_NO_SMOOTHIMAGE: c_int = 0x2000;
 const FPDF_RENDER_NO_SMOOTHPATH: c_int = 0x4000;
 const FPDF_REVERSE_BYTE_ORDER: c_int = 0x10;
 const FPDF_BITMAP_BGRA: c_int = 4;
+/// The most pixels the drawing's canvas may have: 2^25, about a hundred
+/// times the largest a case asks (5,248 × 66), and 128 MiB as BGRx.
+pub const CANVAS: u64 = 1 << 25;
+
+/// A bitmap that destroys itself.
+struct Bitmap {
+    b: Bindings,
+    handle: FPDF_BITMAP,
+}
+
+impl Drop for Bitmap {
+    fn drop(&mut self) {
+        // SAFETY: the handle is a bitmap PDFium made, destroyed once.
+        unsafe { self.b.FPDFBitmap_Destroy(self.handle) }
+    }
+}
+
+/// A canvas of `width` × `height`, refused past CANVAS pixels. (PDFium
+/// makes none at a size of 0 or less, which the drawing then reads as it
+/// is.)
+fn canvas_size(width: c_int, height: c_int) -> Result<()> {
+    if width > 0 && height > 0 && (width as u64) * (height as u64) > CANVAS {
+        bail!("fax: a canvas of {width} × {height} pixels, more than {CANVAS}");
+    }
+    Ok(())
+}
 
 /// The bytes a pixel takes in each bitmap format PDFium gives (gray, BGR,
 /// BGRx, BGRA).
@@ -151,8 +177,9 @@ impl Lib {
             if bitmap.is_null() {
                 return Ok(("no-bitmap".into(), None));
             }
-            let (width, height, pixels) = self.pixels(bitmap)?;
-            b.FPDFBitmap_Destroy(bitmap);
+            let bitmap = Bitmap { b, handle: bitmap };
+            let (width, height, pixels) = self.pixels(bitmap.handle)?;
+            drop(bitmap);
             let mut rows = Vec::new();
             for [blue, green, red] in &pixels {
                 if blue != green || blue != red || grey(blue) {
@@ -173,10 +200,13 @@ impl Lib {
             bail!("fax: the entries don't open with /Width and /Height");
         };
         let (width, height) = (c_int_of(&w), c_int_of(&h));
+        canvas_size(width, height)?;
 
         // The XObject: its bitmap, and the page drawn at its size.
         let file = fax_xobject(entries, data, &w, &h);
-        let Some((doc, page)) = self.page0(&file) else { bail!("fax: the XObject's page doesn't load") };
+        let Some(doc) = self.doc(&file) else { bail!("fax: the XObject's page doesn't load") };
+        let Some(guard) = doc.page(0) else { bail!("fax: the XObject's page doesn't load") };
+        let page = guard.handle;
         // SAFETY: each handle is used while its document and page are open.
         let (xobject, bits, pixels) = unsafe {
             let mut found = None;
@@ -190,12 +220,12 @@ impl Lib {
                 Some(o) => self.image(o)?,
                 None => ("no-image".to_string(), None),
             };
-            let canvas = b.FPDFBitmap_Create(width, height, 0);
-            b.FPDFBitmap_FillRect(canvas, 0, 0, width, height, FAX_CANVAS);
-            b.FPDF_RenderPageBitmap(canvas, page, 0, 0, width, height, 0, FPDF_RENDER_NO_SMOOTHIMAGE);
-            let (_, _, pixels) = self.pixels(canvas)?;
-            b.FPDFBitmap_Destroy(canvas);
-            b.FPDF_ClosePage(page);
+            let canvas = Bitmap { b, handle: b.FPDFBitmap_Create(width, height, 0) };
+            b.FPDFBitmap_FillRect(canvas.handle, 0, 0, width, height, FAX_CANVAS);
+            b.FPDF_RenderPageBitmap(canvas.handle, page, 0, 0, width, height, 0, FPDF_RENDER_NO_SMOOTHIMAGE);
+            let (_, _, pixels) = self.pixels(canvas.handle)?;
+            drop(canvas);
+            drop(guard);
             drop(doc);
             (xobject, bits, pixels)
         };
@@ -230,7 +260,9 @@ impl Lib {
         let whole = [data, FAX_TAIL].concat();
         let content = [b"BI ".as_slice(), entries, FAX_IMAGE, b" ID ", &whole].concat();
         let file = pdf(&Page { content: Some(&content), ..Page::default() })?;
-        let Some((doc, page)) = self.page0(&file) else { bail!("fax: the inline image's page doesn't load") };
+        let Some(doc) = self.doc(&file) else { bail!("fax: the inline image's page doesn't load") };
+        let Some(guard) = doc.page(0) else { bail!("fax: the inline image's page doesn't load") };
+        let page = guard.handle;
         // SAFETY: each handle is used while its document and page are open;
         // the buffer is as long as said.
         let inline = unsafe {
@@ -252,7 +284,7 @@ impl Lib {
                 }
                 None => format!("none {paths}"),
             };
-            b.FPDF_ClosePage(page);
+            drop(guard);
             drop(doc);
             inline
         };
@@ -266,21 +298,18 @@ impl Lib {
         let b = self.b;
         let Some(doc) = self.doc(file) else { bail!("FPDF_LoadMemDocument failed") };
         let mut pixels = vec![0u8; (side as usize) * (side as usize) * 4];
+        let Some(page) = doc.page(0) else { bail!("FPDF_LoadPage failed") };
         // SAFETY: the bitmap writes into `pixels`, side × side × 4 bytes, and
         // is destroyed before they are; each handle is used while it's open.
         unsafe {
-            let page = b.FPDF_LoadPage(doc.handle, 0);
-            if page.is_null() {
-                bail!("FPDF_LoadPage failed");
-            }
             let bmp = b.FPDFBitmap_CreateEx(side, side, FPDF_BITMAP_BGRA, pixels.as_mut_ptr() as *mut c_void, side * 4);
             if bmp.is_null() {
-                b.FPDF_ClosePage(page);
                 bail!("FPDFBitmap_CreateEx failed");
             }
+            let bmp = Bitmap { b, handle: bmp };
             b.FPDF_RenderPageBitmap(
-                bmp,
-                page,
+                bmp.handle,
+                page.handle,
                 0,
                 0,
                 side,
@@ -288,8 +317,8 @@ impl Lib {
                 0,
                 FPDF_REVERSE_BYTE_ORDER | FPDF_RENDER_NO_SMOOTHPATH,
             );
-            b.FPDFBitmap_Destroy(bmp);
-            b.FPDF_ClosePage(page);
+            drop(bmp);
+            drop(page);
         }
         Ok((0..count).map(|i| [pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]]).collect())
     }
@@ -307,5 +336,15 @@ mod tests {
         assert_eq!(width_height(b"/Width 007 /Height 6 /K -1"), Some(("7".into(), "6".into())));
         assert_eq!(width_height(b"/Height 6"), None);
         assert_eq!(c_int_of("4294967301"), 5);
+    }
+
+    #[test]
+    fn a_canvas_past_the_cap_is_refused() {
+        assert!(canvas_size(5248, 66).is_ok());
+        assert!(canvas_size(1 << 15, 1 << 10).is_ok());
+        assert!(canvas_size(15000, 15000).is_err());
+        assert!(canvas_size(c_int::MAX, 2).is_err());
+        // PDFium makes no bitmap at a size of 0 or less.
+        assert!(canvas_size(-1, c_int::MAX).is_ok());
     }
 }

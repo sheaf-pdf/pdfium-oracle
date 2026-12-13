@@ -12,11 +12,12 @@ mod avail;
 mod fax;
 mod form;
 
-use std::ffi::{c_int, c_ulong, c_void};
+use std::ffi::{CString, c_char, c_int, c_ulong, c_void};
+use std::marker::PhantomData;
 use std::path::Path;
 use std::ptr::null_mut;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use pdfium_render::prelude::*;
 
 pub use form::Saved;
@@ -25,6 +26,9 @@ use crate::fmt::{IDENTITY, Matrix, esc, head, mat_apply, mat_mul, num, py_max, p
 
 /// How many pages of a file are asked for, whatever count it gives.
 pub const PAGES: c_int = 64;
+
+/// How many matches a search may give before the search is refused.
+pub const HITS: usize = 1 << 16;
 
 const TYPE_TEXT: c_int = 1;
 const TYPE_PATH: c_int = 2;
@@ -59,10 +63,20 @@ type Bindings = &'static dyn PdfiumLibraryBindings;
 /// turns, or None where it doesn't load.
 pub type Pages = (c_int, Vec<Option<(f32, f32, c_int)>>);
 
+/// The functions that take a C string the tool passes as bytes, which
+/// pdfium-render's bindings take as `&str` (UTF-8 alone): resolved from the
+/// same library, by the same path, as pdfium-render's (the same handle).
+struct Raw {
+    get_meta_text: unsafe extern "C" fn(FPDF_DOCUMENT, *const c_char, *mut c_void, c_ulong) -> c_ulong,
+    avail_get_document: unsafe extern "C" fn(FPDF_AVAIL, *const c_char) -> FPDF_DOCUMENT,
+    _library: libloading::Library,
+}
+
 /// A PDFium library, loaded by its path and initialized
 /// (`FPDF_InitLibrary`, as pdfium.py's `Pdfium` does).
 pub struct Lib {
     b: Bindings,
+    raw: Raw,
     _pdfium: Pdfium,
 }
 
@@ -71,22 +85,112 @@ pub struct Lib {
 struct Doc<'a> {
     b: Bindings,
     handle: FPDF_DOCUMENT,
-    _data: &'a [u8],
+    _data: PhantomData<&'a [u8]>,
 }
 
 impl Drop for Doc<'_> {
     fn drop(&mut self) {
-        // SAFETY: the handle came from FPDF_LoadMemDocument64 and is closed once.
+        // SAFETY: the handle came from PDFium's loading and is closed once,
+        // after every guard borrowed from it.
         unsafe { self.b.FPDF_CloseDocument(self.handle) }
     }
 }
 
-/// A byte string as a C string argument the bindings take as `&str`: the
-/// bytes up to the first NUL, as ctypes' `c_char_p` gave them to PDFium.
-/// pdfium-render takes UTF-8 alone.
-fn c_str(bytes: &[u8]) -> Result<&str> {
+impl Doc<'_> {
+    /// Page `index`, None where it doesn't load.
+    fn page(&self, index: c_int) -> Option<Page<'_>> {
+        let page = self.page_or_null(index);
+        (!page.handle.is_null()).then_some(page)
+    }
+
+    /// Page `index`, its handle null where it doesn't load (which PDFium's
+    /// functions take, as pdfium.py let them).
+    fn page_or_null(&self, index: c_int) -> Page<'_> {
+        // SAFETY: the document is open.
+        let handle = unsafe { self.b.FPDF_LoadPage(self.handle, index) };
+        Page { b: self.b, handle, _doc: PhantomData }
+    }
+}
+
+/// A page that closes itself, before its document.
+struct Page<'d> {
+    b: Bindings,
+    handle: FPDF_PAGE,
+    _doc: PhantomData<&'d ()>,
+}
+
+impl Drop for Page<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the handle is the open document's (or null, which PDFium
+        // takes), closed once, after the guards borrowed from it.
+        unsafe { self.b.FPDF_ClosePage(self.handle) }
+    }
+}
+
+impl Page<'_> {
+    /// The page's text page, closed after use (its handle null where PDFium
+    /// gives none, which pdfium.py passed on).
+    fn text(&self) -> TextPage<'_> {
+        // SAFETY: the page is open.
+        let handle = unsafe { self.b.FPDFText_LoadPage(self.handle) };
+        TextPage { b: self.b, handle, _page: PhantomData }
+    }
+
+    /// Annotation `index`, None where it doesn't load.
+    fn annot(&self, index: c_int) -> Option<Annot<'_>> {
+        // SAFETY: the page is open.
+        let handle = unsafe { self.b.FPDFPage_GetAnnot(self.handle, index) };
+        (!handle.is_null()).then_some(Annot { b: self.b, handle, _page: PhantomData })
+    }
+}
+
+/// A text page that closes itself, before its page.
+struct TextPage<'p> {
+    b: Bindings,
+    handle: FPDF_TEXTPAGE,
+    _page: PhantomData<&'p ()>,
+}
+
+impl Drop for TextPage<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the handle is the open page's, closed once.
+        unsafe { self.b.FPDFText_ClosePage(self.handle) }
+    }
+}
+
+/// A search that closes itself, before its text page.
+struct Search<'t> {
+    b: Bindings,
+    handle: FPDF_SCHHANDLE,
+    _text: PhantomData<&'t ()>,
+}
+
+impl Drop for Search<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the handle is the open text page's, closed once.
+        unsafe { self.b.FPDFText_FindClose(self.handle) }
+    }
+}
+
+/// An annotation that closes itself, before its page.
+struct Annot<'p> {
+    b: Bindings,
+    handle: FPDF_ANNOTATION,
+    _page: PhantomData<&'p ()>,
+}
+
+impl Drop for Annot<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the handle is the open page's, closed once.
+        unsafe { self.b.FPDFPage_CloseAnnot(self.handle) }
+    }
+}
+
+/// A bytes argument as the C string ctypes' `c_char_p` gave PDFium: the
+/// bytes up to the first NUL, whatever their encoding.
+fn c_string(bytes: &[u8]) -> CString {
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    std::str::from_utf8(&bytes[..end]).map_err(|_| anyhow!("a C string argument that isn't UTF-8"))
+    CString::new(&bytes[..end]).expect("no NUL before the end")
 }
 
 /// pdfium.py's `_u16(fn, *args)`: what `get` writes into a buffer of the
@@ -115,12 +219,31 @@ fn byte_text(get: impl Fn(*mut c_void, c_ulong) -> c_ulong) -> Option<Vec<u8>> {
 }
 
 impl Lib {
+    /// The library at `path`, an absolute path, bound: pdfium-render's
+    /// bindings, and the functions `Raw` resolves, from the one handle.
     pub fn load(path: &Path) -> Result<Lib> {
         let bindings = Pdfium::bind_to_library(path).map_err(|e| anyhow!("binding {}: {e:?}", path.display()))?;
         // Pdfium::new calls FPDF_InitLibrary, as pdfium.py does.
         let pdfium = Pdfium::new(bindings);
         let b = pdfium.bindings();
-        Ok(Lib { b, _pdfium: pdfium })
+        // SAFETY: the library is the one pdfium-render loaded by this path,
+        // already initialized (its dlopen's reference counted again); each
+        // symbol is declared as fpdfview.h and fpdf_dataavail.h declare it,
+        // which the compatibility check held, and is called while `_library`
+        // keeps it loaded.
+        let raw = unsafe {
+            let library = libloading::Library::new(path).with_context(|| format!("loading {}", path.display()))?;
+            let get_meta_text = *library
+                .get::<unsafe extern "C" fn(FPDF_DOCUMENT, *const c_char, *mut c_void, c_ulong) -> c_ulong>(
+                    b"FPDF_GetMetaText\0",
+                )
+                .context("FPDF_GetMetaText")?;
+            let avail_get_document = *library
+                .get::<unsafe extern "C" fn(FPDF_AVAIL, *const c_char) -> FPDF_DOCUMENT>(b"FPDFAvail_GetDocument\0")
+                .context("FPDFAvail_GetDocument")?;
+            Raw { get_meta_text, avail_get_document, _library: library }
+        };
+        Ok(Lib { b, raw, _pdfium: pdfium })
     }
 
     /// pdfium.py's `_doc`: the bytes loaded from memory, no password.
@@ -130,31 +253,23 @@ impl Lib {
     fn doc<'a>(&self, data: &'a [u8]) -> Option<Doc<'a>> {
         // SAFETY: `data` outlives the returned Doc, which closes the handle.
         let handle = unsafe { self.b.FPDF_LoadMemDocument(data, None) };
-        (!handle.is_null()).then_some(Doc { b: self.b, handle, _data: data })
-    }
-
-    /// The document's page 0 and the document, or None where either doesn't
-    /// load (the document closed).
-    fn page0<'a>(&self, data: &'a [u8]) -> Option<(Doc<'a>, FPDF_PAGE)> {
-        let doc = self.doc(data)?;
-        // SAFETY: the document is open.
-        let page = unsafe { self.b.FPDF_LoadPage(doc.handle, 0) };
-        (!page.is_null()).then_some((doc, page))
+        (!handle.is_null()).then_some(Doc { b: self.b, handle, _data: PhantomData })
     }
 
     /// pdfium.py's `objects`: the page's objects in order, each one line;
     /// None where the page doesn't load.
     pub fn objects(&self, data: &[u8]) -> Option<Vec<String>> {
         let b = self.b;
-        let (_doc, page) = self.page0(data)?;
+        let doc = self.doc(data)?;
+        let page = doc.page(0)?;
+        let tp = page.text();
         // SAFETY: each handle is used while its document and page are open.
         unsafe {
-            let tp = b.FPDFText_LoadPage(page);
-            let out =
-                (0..b.FPDFPage_CountObjects(page)).map(|i| self.object(b.FPDFPage_GetObject(page, i), tp)).collect();
-            b.FPDFText_ClosePage(tp);
-            b.FPDF_ClosePage(page);
-            Some(out)
+            Some(
+                (0..b.FPDFPage_CountObjects(page.handle))
+                    .map(|i| self.object(b.FPDFPage_GetObject(page.handle, i), tp.handle))
+                    .collect(),
+            )
         }
     }
 
@@ -242,7 +357,8 @@ impl Lib {
     /// doesn't load.
     pub fn image_sizes(&self, data: &[u8]) -> Option<Vec<u64>> {
         let b = self.b;
-        let (_doc, page) = self.page0(data)?;
+        let doc = self.doc(data)?;
+        let page = doc.page(0)?;
         fn walk(b: Bindings, o: FPDF_PAGEOBJECT, out: &mut Vec<u64>) {
             // SAFETY: the object is live while its page is open.
             unsafe {
@@ -259,10 +375,9 @@ impl Lib {
         let mut out = Vec::new();
         // SAFETY: each handle is used while its document and page are open.
         unsafe {
-            for i in 0..b.FPDFPage_CountObjects(page) {
-                walk(b, b.FPDFPage_GetObject(page, i), &mut out);
+            for i in 0..b.FPDFPage_CountObjects(page.handle) {
+                walk(b, b.FPDFPage_GetObject(page.handle, i), &mut out);
             }
-            b.FPDF_ClosePage(page);
         }
         Some(out)
     }
@@ -275,10 +390,12 @@ impl Lib {
     /// the program the file embeds. None where the page doesn't load.
     pub fn text_chars(&self, data: &[u8], heights: bool, boxes: bool, embedded: bool) -> Option<Vec<String>> {
         let b = self.b;
-        let (_doc, page) = self.page0(data)?;
+        let doc = self.doc(data)?;
+        let page = doc.page(0)?;
+        let text = page.text();
+        let (page, tp) = (page.handle, text.handle);
         // SAFETY: each handle is used while its document and page are open.
         unsafe {
-            let tp = b.FPDFText_LoadPage(page);
             let mut out = Vec::new();
             let mut first_y = 0f64;
             for i in 0..b.FPDFText_CountChars(tp) {
@@ -329,8 +446,6 @@ impl Lib {
                 };
                 out.push(format!("embedded {e}"));
             }
-            b.FPDFText_ClosePage(tp);
-            b.FPDF_ClosePage(page);
             Some(out)
         }
     }
@@ -339,13 +454,10 @@ impl Lib {
     /// doesn't load.
     pub fn size(&self, data: &[u8]) -> Option<(f32, f32)> {
         let b = self.b;
-        let (_doc, page) = self.page0(data)?;
+        let doc = self.doc(data)?;
+        let page = doc.page(0)?;
         // SAFETY: the page is open.
-        unsafe {
-            let out = (b.FPDF_GetPageWidthF(page), b.FPDF_GetPageHeightF(page));
-            b.FPDF_ClosePage(page);
-            Some(out)
-        }
+        unsafe { Some((b.FPDF_GetPageWidthF(page.handle), b.FPDF_GetPageHeightF(page.handle))) }
     }
 
     /// pdfium.py's `gfx_geom`: page 0's view dimensions, quarter-turn
@@ -353,7 +465,9 @@ impl Lib {
     /// page doesn't load.
     pub fn gfx_geom(&self, data: &[u8]) -> Option<String> {
         let b = self.b;
-        let (_doc, page) = self.page0(data)?;
+        let doc = self.doc(data)?;
+        let guard = doc.page(0)?;
+        let page = guard.handle;
         // SAFETY: the page is open.
         unsafe {
             let w = b.FPDF_GetPageWidthF(page) as f64;
@@ -369,7 +483,6 @@ impl Lib {
                 b.FPDF_PageToDevice(page, 0, 0, iw, ih, 0, px, py, &mut dx, &mut dy);
                 out.extend([dx.to_string(), dy.to_string()]);
             }
-            b.FPDF_ClosePage(page);
             Some(out.join(" "))
         }
     }
@@ -524,14 +637,16 @@ impl Lib {
     /// load.
     pub fn gfx(&self, data: &[u8]) -> Result<Option<Vec<String>>> {
         let b = self.b;
-        let Some((_doc, page)) = self.page0(data) else { return Ok(None) };
+        let Some(doc) = self.doc(data) else { return Ok(None) };
+        let Some(page) = doc.page(0) else { return Ok(None) };
         let mut items = Vec::new();
         // SAFETY: each handle is used while its document and page are open.
         unsafe {
-            for i in 0..b.FPDFPage_CountObjects(page) {
-                self.gfx_walk(b.FPDFPage_GetObject(page, i), &IDENTITY, &[], true, &mut items)?;
+            for i in 0..b.FPDFPage_CountObjects(page.handle) {
+                self.gfx_walk(b.FPDFPage_GetObject(page.handle, i), &IDENTITY, &[], true, &mut items)?;
             }
-            let tp = b.FPDFText_LoadPage(page);
+            let text = page.text();
+            let tp = text.handle;
             for i in 0..b.FPDFText_CountChars(tp) {
                 if b.FPDFText_IsGenerated(tp, i) == 1 {
                     continue;
@@ -540,20 +655,27 @@ impl Lib {
                 b.FPDFText_GetCharOrigin(tp, i, &mut x, &mut y);
                 items.push(format!("char {:04x} {} {}", b.FPDFText_GetUnicode(tp, i), num(x), num(y)));
             }
-            b.FPDFText_ClosePage(tp);
-            b.FPDF_ClosePage(page);
         }
         Ok(Some(items))
     }
 
     /// pdfium.py's `gfx_text`: the text page's reading-order characters, its
-    /// merged selection rectangles' count, and each query's matches.
+    /// merged selection rectangles' count, and each query's matches. A query
+    /// must be text PDFium searches for (not empty, no NUL first, which
+    /// PDFium matches without end); a search past HITS matches is refused.
     pub fn gfx_text(&self, data: &[u8], queries: &[(String, i128)]) -> Result<Option<Vec<String>>> {
         let b = self.b;
-        let Some((_doc, page)) = self.page0(data) else { return Ok(None) };
+        for (query, _) in queries {
+            if query.is_empty() || query.starts_with('\0') {
+                bail!("gfx-text: the query {:?} is empty or starts with NUL, which PDFium matches without end", query);
+            }
+        }
+        let Some(doc) = self.doc(data) else { return Ok(None) };
+        let Some(page) = doc.page(0) else { return Ok(None) };
+        let text = page.text();
+        let tp = text.handle;
         // SAFETY: each handle is used while its document and page are open.
         unsafe {
-            let tp = b.FPDFText_LoadPage(page);
             let n = b.FPDFText_CountChars(tp);
             let mut tokens = Vec::new();
             let mut raw_to_logical = vec![0usize; n.max(0) as usize + 1];
@@ -606,16 +728,21 @@ impl Lib {
                 let h = b.FPDFText_FindStart(tp, u16s.as_ptr(), *flags as u64 as c_ulong, 0);
                 let mut hits = Vec::new();
                 if !h.is_null() {
-                    while b.FPDFText_FindNext(h) != 0 {
-                        let rs = b.FPDFText_GetSchResultIndex(h) as i64;
-                        let rcnt = b.FPDFText_GetSchCount(h) as i64;
+                    let search = Search { b, handle: h, _text: PhantomData };
+                    let mut found = 0usize;
+                    while b.FPDFText_FindNext(search.handle) != 0 {
+                        found += 1;
+                        if found > HITS {
+                            bail!("gfx-text: the query {:?} matches more than {HITS} times", query);
+                        }
+                        let rs = b.FPDFText_GetSchResultIndex(search.handle) as i64;
+                        let rcnt = b.FPDFText_GetSchCount(search.handle) as i64;
                         if rcnt > 0 {
                             let ls = at(rs)?;
                             let le = at(rs + rcnt - 1)? + 1;
                             hits.push(format!("{ls}..{le}"));
                         }
                     }
-                    b.FPDFText_FindClose(h);
                 }
                 parts.push(format!(
                     "find {} {flags} {}",
@@ -623,8 +750,6 @@ impl Lib {
                     if hits.is_empty() { "none".into() } else { hits.join(" ") }
                 ));
             }
-            b.FPDFText_ClosePage(tp);
-            b.FPDF_ClosePage(page);
             Ok(Some(parts))
         }
     }
@@ -633,17 +758,16 @@ impl Lib {
     /// actions as fpdf_annot.h and fpdf_doc.h give them.
     pub fn annots(&self, data: &[u8]) -> Option<Vec<String>> {
         let b = self.b;
-        let (doc, page) = self.page0(data)?;
-        let doc = doc.handle;
+        let document = self.doc(data)?;
+        let page = document.page(0)?;
+        let doc = document.handle;
         let mut out = Vec::new();
         // SAFETY: each handle is used while its document, page and
         // annotation are open; each buffer is as long as said.
         unsafe {
-            for i in 0..b.FPDFPage_GetAnnotCount(page) {
-                let a = b.FPDFPage_GetAnnot(page, i);
-                if a.is_null() {
-                    continue;
-                }
+            for i in 0..b.FPDFPage_GetAnnotCount(page.handle) {
+                let Some(annot) = page.annot(i) else { continue };
+                let a = annot.handle;
                 let mut r = FS_RECTF { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
                 b.FPDFAnnot_GetRect(a, &mut r);
                 let sub = b.FPDFAnnot_GetSubtype(a);
@@ -746,10 +870,9 @@ impl Lib {
                         }
                     }
                 }
-                b.FPDFPage_CloseAnnot(a);
+                drop(annot);
                 out.push(words.join(" "));
             }
-            b.FPDF_ClosePage(page);
         }
         Some(out)
     }
@@ -789,7 +912,8 @@ impl Lib {
     /// left, and each path's segments in page space, in double arithmetic.
     pub fn annots_flatten(&self, data: &[u8], print: bool) -> Option<Vec<String>> {
         let b = self.b;
-        let (doc, page) = self.page0(data)?;
+        let doc = self.doc(data)?;
+        let page = doc.page(0)?;
         fn mul(a: &Matrix, m: &Matrix) -> Matrix {
             [
                 a[0] * m[0] + a[1] * m[2],
@@ -840,15 +964,14 @@ impl Lib {
         // SAFETY: each handle is used while its document and page are open;
         // PDFium takes a null page where the reload fails, as pdfium.py let it.
         unsafe {
-            let status = b.FPDFPage_Flatten(page, print as c_int);
-            b.FPDF_ClosePage(page);
-            let page = b.FPDF_LoadPage(doc.handle, 0);
-            let rem = b.FPDFPage_GetAnnotCount(page);
+            let status = b.FPDFPage_Flatten(page.handle, print as c_int);
+            drop(page);
+            let page = doc.page_or_null(0);
+            let rem = b.FPDFPage_GetAnnotCount(page.handle);
             let mut items = vec![format!("status {status} rem {rem}")];
-            for i in 0..b.FPDFPage_CountObjects(page) {
-                walk(self, b.FPDFPage_GetObject(page, i), &IDENTITY, &mut items);
+            for i in 0..b.FPDFPage_CountObjects(page.handle) {
+                walk(self, b.FPDFPage_GetObject(page.handle, i), &IDENTITY, &mut items);
             }
-            b.FPDF_ClosePage(page);
             Some(items)
         }
     }
@@ -1027,33 +1150,33 @@ impl Lib {
             let count = b.FPDF_GetPageCount(doc.handle);
             let mut pages = Vec::new();
             for index in 0..count.min(PAGES) + 2 {
-                let page = b.FPDF_LoadPage(doc.handle, index);
-                if page.is_null() {
+                let Some(page) = doc.page(index) else {
                     pages.push(None);
                     continue;
-                }
+                };
                 pages.push(Some((
-                    b.FPDF_GetPageWidthF(page),
-                    b.FPDF_GetPageHeightF(page),
-                    b.FPDFPage_GetRotation(page),
+                    b.FPDF_GetPageWidthF(page.handle),
+                    b.FPDF_GetPageHeightF(page.handle),
+                    b.FPDFPage_GetRotation(page.handle),
                 )));
-                b.FPDF_ClosePage(page);
             }
             Some((count, pages))
         }
     }
 
-    /// pdfium.py's `meta`: the document's /Info entry `tag` as text, UTF-8.
-    pub fn meta(&self, data: &[u8], tag: &[u8]) -> Result<Option<Vec<u8>>> {
-        let b = self.b;
-        let tag = c_str(tag)?;
-        let Some(doc) = self.doc(data) else { return Ok(None) };
-        // SAFETY: the document is open; the buffer is as long as said.
+    /// pdfium.py's `meta`: the document's /Info entry `tag` (its bytes, as
+    /// pdfium.py passed them, to the first NUL) as text, UTF-8.
+    pub fn meta(&self, data: &[u8], tag: &[u8]) -> Option<Vec<u8>> {
+        let tag = c_string(tag);
+        let doc = self.doc(data)?;
+        let get = self.raw.get_meta_text;
+        // SAFETY: the document is open; the tag is a C string; the buffer is
+        // as long as said.
         unsafe {
-            let n = b.FPDF_GetMetaText(doc.handle, tag, null_mut(), 0);
+            let n = get(doc.handle, tag.as_ptr(), null_mut(), 0);
             let mut out = vec![0u8; (n as usize).max(2)];
-            b.FPDF_GetMetaText(doc.handle, tag, out.as_mut_ptr() as *mut c_void, n);
-            Ok(Some(utf16le(&out[..(n as usize).saturating_sub(2)])))
+            get(doc.handle, tag.as_ptr(), out.as_mut_ptr() as *mut c_void, n);
+            Some(utf16le(&out[..(n as usize).saturating_sub(2)]))
         }
     }
 

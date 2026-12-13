@@ -42,6 +42,9 @@ pub fn read_cases(folder: &Path) -> Result<Vec<Case>> {
         };
         let mut read = BTreeMap::new();
         for file in files.split(',') {
+            if file.is_empty() || file == "." || file == ".." || file.contains(['/', '\\', '\0']) {
+                bail!("{}: {name}'s file {file:?} isn't a plain name in cases/", path.display());
+            }
             let at = folder.join("cases").join(file);
             let bytes = std::fs::read(&at).with_context(|| format!("reading {}", at.display()))?;
             // pdfium.py's `file[len(name) + 1:]`, by characters.
@@ -237,20 +240,28 @@ pub fn record(lib: &Lib, set: &Set, build: &str, out: &mut dyn Write) -> Result<
             (name, text)
         })
         .collect();
-    for entry in std::fs::read_dir(&set.folder)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("chromium-") && name.ends_with(".txt") {
-            std::fs::remove_file(entry.path())?;
-        }
-    }
-    // The header pdfium.py wrote, so that a record at the same build is
-    // the same file.
-    let mut text = format!("# PDFium's answer for each case, as chromium/{build} gives it (oracle/pdfium.py record)\n");
+    let path = set.folder.join(format!("chromium-{build}.txt"));
+    let mut text = header(&path, build)?;
     for (name, answer) in &answers {
         text += &format!("{name}\t{answer}\n");
     }
-    std::fs::write(set.folder.join(format!("chromium-{build}.txt")), text)?;
+    // A new file renamed into place, which replaces a link rather than
+    // writing through it.
+    let fresh = set.folder.join(format!(".chromium-{build}.txt.{}.tmp", std::process::id()));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&fresh)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .with_context(|| format!("writing {}", fresh.display()))?;
+    for entry in std::fs::read_dir(&set.folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("chromium-") && name.ends_with(".txt") && entry.path() != path {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    std::fs::rename(&fresh, &path).with_context(|| format!("writing {}", path.display()))?;
     writeln!(
         out,
         "{}: {} answers recorded, {} kept as chromium-{build}.differs lists",
@@ -261,9 +272,40 @@ pub fn record(lib: &Lib, set: &Set, build: &str, out: &mut dyn Write) -> Result<
     Ok(())
 }
 
+/// The header line a record at `build` is written with: the one the
+/// file at `path` has where it is a record at that build already (so that
+/// recording again changes nothing, whichever tool wrote it), else this
+/// tool's.
+fn header(path: &Path, build: &str) -> Result<String> {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        let text = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let first = text.split_inclusive(|&b| b == b'\n').next().unwrap_or_default();
+        if first.starts_with(b"# ")
+            && first.ends_with(b"\n")
+            && let Ok(first) = std::str::from_utf8(first)
+        {
+            return Ok(first.to_string());
+        }
+    }
+    Ok(format!("# PDFium's answer for each case, as chromium/{build} gives it (pdfium-oracle record)\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_keeps_its_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chromium-1.txt");
+        let ours = "# PDFium's answer for each case, as chromium/1 gives it (pdfium-oracle record)\n";
+        assert_eq!(header(&path, "1").unwrap(), ours);
+        let old = "# PDFium's answer for each case, as chromium/1 gives it (oracle/pdfium.py record)\n";
+        std::fs::write(&path, format!("{old}a\tb\n")).unwrap();
+        assert_eq!(header(&path, "1").unwrap(), old);
+        std::fs::write(&path, "a\tb\n").unwrap();
+        assert_eq!(header(&path, "1").unwrap(), ours);
+    }
 
     #[test]
     fn words_agree_as_f32s() {

@@ -219,8 +219,11 @@ pub const TYPES: &[&str] = &[
     "TimerCallback",
 ];
 
-/// The constants whose numbers the tool asks by or reads answers by.
-pub const CONSTANTS: &[&str] = &[
+/// The `#define`s the tool relies on: the calling-convention and export
+/// macros every declaration is made with, and each constant whose number
+/// the tool passes, compares an answer with, or names (an object's type, a
+/// segment's). A number an answer merely writes is held by the record.
+pub const DEFINES: &[&str] = &[
     "FLAT_NORMALDISPLAY",
     "FLAT_PRINT",
     "FPDFBitmap_BGR",
@@ -228,6 +231,8 @@ pub const CONSTANTS: &[&str] = &[
     "FPDFBitmap_BGRx",
     "FPDFBitmap_Gray",
     "FPDF_ANNOT_APPEARANCEMODE_NORMAL",
+    "FPDF_CALLCONV",
+    "FPDF_EXPORT",
     "FPDF_FORMFIELD_TEXTFIELD",
     "FPDF_PAGEOBJ_FORM",
     "FPDF_PAGEOBJ_IMAGE",
@@ -250,6 +255,9 @@ pub const CONSTANTS: &[&str] = &[
     "PDFDEST_VIEW_FITR",
     "PDFDEST_VIEW_FITV",
     "PDFDEST_VIEW_XYZ",
+    "PDF_DATA_AVAIL",
+    "PDF_DATA_ERROR",
+    "PDF_DATA_NOTAVAIL",
 ];
 
 /// What the check found: what's missing or changed, each a line; nothing
@@ -285,10 +293,9 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines().filter(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
-/// The library's exported dynamic symbols.
-fn exports(lib: &Path) -> Result<BTreeSet<String>> {
-    let data = std::fs::read(lib).with_context(|| format!("reading {}", lib.display()))?;
-    let file = object::File::parse(&*data).with_context(|| format!("{} isn't an object file", lib.display()))?;
+/// A library's exported dynamic symbols, from its bytes.
+fn exports(shown: &str, data: &[u8]) -> Result<BTreeSet<String>> {
+    let file = object::File::parse(data).with_context(|| format!("{shown} isn't an object file"))?;
     let mut out = BTreeSet::new();
     for symbol in file.dynamic_symbols() {
         if symbol.is_definition()
@@ -304,8 +311,14 @@ fn exports(lib: &Path) -> Result<BTreeSet<String>> {
 /// The check: `lib`'s exports against the symbols bound, and, where
 /// `include` is given, its headers against the baseline's declarations.
 pub fn check(lib: &Path, include: Option<&Path>) -> Result<Report> {
+    let data = std::fs::read(lib).with_context(|| format!("reading {}", lib.display()))?;
+    check_bytes(&lib.display().to_string(), &data, include)
+}
+
+/// The check of a library's bytes (`shown`, as a message names it).
+pub fn check_bytes(shown: &str, data: &[u8], include: Option<&Path>) -> Result<Report> {
     let mut report = Report::default();
-    let exported = exports(lib)?;
+    let exported = exports(shown, data)?;
     for name in lines(SYMBOLS) {
         report.symbols += 1;
         if !exported.contains(name) {
@@ -337,7 +350,7 @@ pub fn baseline(include: &Path) -> Result<String> {
         "# The PDFium declarations pdfium-oracle relies on, as chromium/8152's include/*.h has them, comments\n\
          # dropped and spacing normalised (`pdfium-oracle compat --baseline INCLUDE`): name<TAB>declaration.\n",
     );
-    let names: BTreeSet<&str> = FUNCTIONS.iter().chain(TYPES).chain(CONSTANTS).copied().collect();
+    let names: BTreeSet<&str> = FUNCTIONS.iter().chain(TYPES).chain(DEFINES).copied().collect();
     for name in names {
         let Some(declaration) = found.get(name) else { bail!("{name}: not declared in {}", include.display()) };
         out += &format!("{name}\t{declaration}\n");
@@ -676,9 +689,15 @@ FPDF_Thing(FPDF_DOC doc,   // a doc
             include_str!("pdfium/avail.rs"),
             include_str!("pdfium/fax.rs"),
         ];
-        let call = regex::Regex::new(r"\bb\.((?:FPDF|FORM)\w*)\(").unwrap();
-        let mut called: BTreeSet<String> =
-            sources.iter().flat_map(|s| call.captures_iter(s).map(|c| c[1].to_string()).collect::<Vec<_>>()).collect();
+        // Those called through pdfium-render's bindings, and those resolved
+        // by name (`Raw`).
+        let call = regex::Regex::new(r#"\bb\.((?:FPDF|FORM)\w*)\(|b"((?:FPDF|FORM)\w*)\\0""#).unwrap();
+        let mut called: BTreeSet<String> = sources
+            .iter()
+            .flat_map(|s| {
+                call.captures_iter(s).map(|c| c.get(1).or(c.get(2)).unwrap().as_str().to_string()).collect::<Vec<_>>()
+            })
+            .collect();
         called.remove("FPDF_LoadMemDocument");
         called.insert("FPDF_LoadMemDocument64".into());
         called.insert("FPDF_InitLibrary".into());
@@ -697,7 +716,7 @@ FPDF_Thing(FPDF_DOC doc,   // a doc
     #[test]
     fn the_baseline_names_what_the_tool_relies_on() {
         let named: BTreeSet<&str> = lines(DECLARATIONS).map(|l| l.split('\t').next().unwrap()).collect();
-        let wanted: BTreeSet<&str> = FUNCTIONS.iter().chain(TYPES).chain(CONSTANTS).copied().collect();
+        let wanted: BTreeSet<&str> = FUNCTIONS.iter().chain(TYPES).chain(DEFINES).copied().collect();
         assert_eq!(named, wanted);
     }
 }

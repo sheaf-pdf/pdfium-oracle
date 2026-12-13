@@ -8,6 +8,7 @@ attachments-absent	attachments	attachments-absent.pdf
 attachments-uf-desc-subtype-relationship	attachments	attachments-uf-desc-subtype-relationship.pdf
 one-page	avail	one-page.pdf
 encrypted-qpdf-rc4	avail	encrypted-qpdf-rc4.password,encrypted-qpdf-rc4.pdf
+password-not-utf8	avail	password-not-utf8.password,password-not-utf8.pdf
 abbr-full-values	content	abbr-full-values.content
 res-names	content	res-names.content,res-names.res
 contents-stream	contents	contents-stream.contents,contents-stream.objects
@@ -42,6 +43,7 @@ hex-space	hex	hex-space.word
 hex-letter-between	hex	hex-letter-between.word
 info-title-hex-space	info	info-title-hex-space.obj,info-title-hex-space.tag
 info-title-by-reference	info	info-title-by-reference.obj,info-title-by-reference.objects,info-title-by-reference.tag
+info-tag-not-utf8	info	info-tag-not-utf8.obj,info-tag-not-utf8.tag
 kids-plain	kids	kids-plain.obj
 kids-element-reference-to-reference	kids	kids-element-reference-to-reference.obj,kids-element-reference-to-reference.objects
 labels-absent	labels	labels-absent.pdf

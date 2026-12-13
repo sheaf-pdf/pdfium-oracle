@@ -138,6 +138,7 @@ FPDF_BITMAP	typedef struct fpdf_bitmap_t__*FPDF_BITMAP;
 FPDF_BOOKMARK	typedef struct fpdf_bookmark_t__*FPDF_BOOKMARK;
 FPDF_BOOL	typedef int FPDF_BOOL;
 FPDF_BYTESTRING	typedef const char*FPDF_BYTESTRING;
+FPDF_CALLCONV	#define FPDF_CALLCONV __stdcall | #define FPDF_CALLCONV
 FPDF_CLIPPATH	typedef struct fpdf_clippath_t__*FPDF_CLIPPATH;
 FPDF_CloseDocument	FPDF_EXPORT void FPDF_CALLCONV FPDF_CloseDocument(FPDF_DOCUMENT document);
 FPDF_ClosePage	FPDF_EXPORT void FPDF_CALLCONV FPDF_ClosePage(FPDF_PAGE page);
@@ -145,6 +146,7 @@ FPDF_DEST	typedef struct fpdf_dest_t__*FPDF_DEST;
 FPDF_DOCUMENT	typedef struct fpdf_document_t__*FPDF_DOCUMENT;
 FPDF_DUPLEXTYPE	typedef enum _FPDF_DUPLEXTYPE_{DuplexUndefined=0,Simplex,DuplexFlipShortEdge,DuplexFlipLongEdge}FPDF_DUPLEXTYPE;
 FPDF_DWORD	typedef unsigned long FPDF_DWORD;
+FPDF_EXPORT	#define FPDF_EXPORT __declspec(dllexport) | #define FPDF_EXPORT __declspec(dllimport) | #define FPDF_EXPORT __attribute__((visibility("default"))) | #define FPDF_EXPORT
 FPDF_FILEACCESS	typedef struct{unsigned long m_FileLen;int(*m_GetBlock)(void*param,unsigned long position,unsigned char*pBuf,unsigned long size);void*m_Param;}FPDF_FILEACCESS;
 FPDF_FILEWRITE	typedef struct FPDF_FILEWRITE_{int version;int(*WriteBlock)(struct FPDF_FILEWRITE_*self,const void*data,unsigned long size);}FPDF_FILEWRITE;
 FPDF_FONT	typedef struct fpdf_font_t__*FPDF_FONT;
@@ -211,4 +213,7 @@ PDFDEST_VIEW_FITH	#define PDFDEST_VIEW_FITH 3
 PDFDEST_VIEW_FITR	#define PDFDEST_VIEW_FITR 5
 PDFDEST_VIEW_FITV	#define PDFDEST_VIEW_FITV 4
 PDFDEST_VIEW_XYZ	#define PDFDEST_VIEW_XYZ 1
+PDF_DATA_AVAIL	#define PDF_DATA_AVAIL 1
+PDF_DATA_ERROR	#define PDF_DATA_ERROR -1
+PDF_DATA_NOTAVAIL	#define PDF_DATA_NOTAVAIL 0
 TimerCallback	typedef void(*TimerCallback)(int idEvent);

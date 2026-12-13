@@ -8,7 +8,7 @@ use std::ptr::null_mut;
 use anyhow::{Result, bail};
 use pdfium_render::prelude::*;
 
-use super::{Lib, u16_text};
+use super::{Bindings, Doc, Lib, Page, u16_text};
 use crate::fmt::{esc, utf16le};
 
 /// An FPDF_FORMFILLINFO at version 2 in pdfium.py's 1,024 zero bytes, and
@@ -19,6 +19,80 @@ struct Info {
     base: FPDF_FORMFILLINFO,
     rest: [u8; 1024],
     page: FPDF_PAGE,
+}
+
+/// An Info PDFium holds a pointer to, reached only through that pointer
+/// (by PDFium's callbacks, and by the tool) while PDFium may: never by a
+/// reference to its `base`. Freed when dropped, after the environment
+/// exits.
+struct Held(*mut Info);
+
+impl Held {
+    fn new(info: Box<Info>) -> Held {
+        Held(Box::into_raw(info))
+    }
+
+    /// The FPDF_FORMFILLINFO PDFium is given: the Info's pointer, cast.
+    fn base(&self) -> *mut FPDF_FORMFILLINFO {
+        self.0.cast()
+    }
+
+    /// The page the callbacks answer with.
+    fn set_page(&self, page: FPDF_PAGE) {
+        // SAFETY: the pointer is the live Info's, and no reference to it is
+        // held while this writes.
+        unsafe { (*self.0).page = page }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // SAFETY: the pointer came from Box::into_raw and is freed once, after
+        // the environment that held it has exited.
+        drop(unsafe { Box::from_raw(self.0) });
+    }
+}
+
+/// A form-fill environment that exits itself, after the pages loaded into
+/// it close and before the Info it was given is freed.
+struct Env<'d> {
+    b: Bindings,
+    handle: FPDF_FORMHANDLE,
+    _doc: std::marker::PhantomData<&'d ()>,
+}
+
+impl Drop for Env<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the handle is the open document's, exited once.
+        unsafe { self.b.FPDFDOC_ExitFormFillEnvironment(self.handle) }
+    }
+}
+
+/// A page loaded into a form-fill environment (FORM_OnAfterLoadPage), and
+/// taken out of it (FORM_OnBeforeClosePage) before it closes.
+struct InForm<'a> {
+    page: Page<'a>,
+    form: FPDF_FORMHANDLE,
+}
+
+impl Drop for InForm<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the page and the environment are open; the page closes after.
+        unsafe { self.page.b.FORM_OnBeforeClosePage(self.page.handle, self.form) }
+    }
+}
+
+/// The environment and page 0 under it, from `doc`: None where either
+/// doesn't load (whichever did, closed).
+fn under_form<'d>(b: Bindings, doc: &'d Doc<'_>, info: &Held) -> Option<(Env<'d>, InForm<'d>)> {
+    // SAFETY: the document is open; the Info outlives the environment.
+    let form = unsafe { b.FPDFDOC_InitFormFillEnvironment(doc.handle, info.base()) };
+    let env = (!form.is_null()).then_some(Env { b, handle: form, _doc: std::marker::PhantomData });
+    let page = doc.page(0);
+    let (env, page) = (env?, page?);
+    // SAFETY: the page and the environment are open.
+    unsafe { b.FORM_OnAfterLoadPage(page.handle, form) };
+    Some((env, InForm { page, form }))
 }
 
 impl Info {
@@ -67,15 +141,15 @@ unsafe extern "C" fn get_rotation(_: *mut FPDF_FORMFILLINFO, _: FPDF_PAGE) -> c_
 }
 
 unsafe extern "C" fn get_page(this: *mut FPDF_FORMFILLINFO, _: FPDF_DOCUMENT, index: c_int) -> FPDF_PAGE {
-    // SAFETY: `this` is the base of the Info PDFium was given, alive while
-    // its environment is.
-    let page = unsafe { (*(this as *const Info)).page };
+    // SAFETY: `this` is the Info's own pointer, cast (Held::base), alive
+    // while its environment is.
+    let page = unsafe { (*this.cast::<Info>()).page };
     if index == 0 { page } else { null_mut() }
 }
 
 unsafe extern "C" fn get_current_page(this: *mut FPDF_FORMFILLINFO, _: FPDF_DOCUMENT) -> FPDF_PAGE {
     // SAFETY: as get_page's.
-    unsafe { (*(this as *const Info)).page }
+    unsafe { (*this.cast::<Info>()).page }
 }
 
 /// What `form_saved` gives: each annotation's FPDFAnnot_GetAP text (None
@@ -95,10 +169,10 @@ struct Writer {
 }
 
 unsafe extern "C" fn write_block(this: *mut FPDF_FILEWRITE, data: *const c_void, size: c_ulong) -> c_int {
-    // SAFETY: `this` is the first field of the Writer passed to
-    // FPDF_SaveAsCopy, and PDFium gives `size` readable bytes at `data`.
+    // SAFETY: `this` is the Writer's own pointer, cast, passed to
+    // FPDF_SaveAsCopy; PDFium gives `size` readable bytes at `data`.
     unsafe {
-        let writer = &mut *(this as *mut Writer);
+        let writer = &mut *this.cast::<Writer>();
         if size > 0 {
             writer.bytes.extend_from_slice(std::slice::from_raw_parts(data as *const u8, size as usize));
         }
@@ -113,21 +187,11 @@ impl Lib {
     pub fn forms(&self, data: &[u8]) -> Option<Vec<String>> {
         let b = self.b;
         let doc = self.doc(data)?;
-        let mut info = Info::new();
-        // SAFETY: the Info outlives the environment, which exits before the
-        // document closes; each handle is used while its owner is open.
+        let info = Held::new(Info::new());
+        let (env, in_form) = under_form(b, &doc, &info)?;
+        let (form, page) = (env.handle, &in_form.page);
+        // SAFETY: each handle is used while its owner is open.
         unsafe {
-            let form = b.FPDFDOC_InitFormFillEnvironment(doc.handle, &mut info.base);
-            let page = b.FPDF_LoadPage(doc.handle, 0);
-            if page.is_null() || form.is_null() {
-                // As pdfium.py: a page loaded where the environment isn't is
-                // left open; the document closes.
-                if !form.is_null() {
-                    b.FPDFDOC_ExitFormFillEnvironment(form);
-                }
-                return None;
-            }
-            b.FORM_OnAfterLoadPage(page, form);
             // `text`: nothing where PDFium asks two bytes or fewer.
             let text = |get: &dyn Fn(*mut FPDF_WCHAR, c_ulong) -> c_ulong| -> Vec<u8> {
                 let size = get(null_mut(), 0);
@@ -139,11 +203,9 @@ impl Lib {
                 utf16le(&buf[..size as usize - 2])
             };
             let mut out = Vec::new();
-            for i in 0..b.FPDFPage_GetAnnotCount(page) {
-                let a = b.FPDFPage_GetAnnot(page, i);
-                if a.is_null() {
-                    continue;
-                }
+            for i in 0..b.FPDFPage_GetAnnotCount(page.handle) {
+                let Some(annot) = page.annot(i) else { continue };
+                let a = annot.handle;
                 let kind = b.FPDFAnnot_GetFormFieldType(form, a);
                 if kind < 0 {
                     out.push(format!("idx {i} none"));
@@ -157,11 +219,7 @@ impl Lib {
                     }
                     out.push(words);
                 }
-                b.FPDFPage_CloseAnnot(a);
             }
-            b.FORM_OnBeforeClosePage(page, form);
-            b.FPDF_ClosePage(page);
-            b.FPDFDOC_ExitFormFillEnvironment(form);
             Some(out)
         }
     }
@@ -176,32 +234,22 @@ impl Lib {
     pub fn form_saved(&self, data: &[u8], presses: Option<&[i64]>) -> Result<Option<Saved>> {
         let b = self.b;
         let Some(doc) = self.doc(data) else { return Ok(None) };
-        let mut info = if presses.is_some() { Info::pressing() } else { Info::new() };
-        // SAFETY: the Info outlives the environment, which exits before the
-        // document closes; each handle is used while its owner is open; each
-        // buffer is as long as said.
+        let info = Held::new(if presses.is_some() { Info::pressing() } else { Info::new() });
+        let Some((env, in_form)) = under_form(b, &doc, &info) else { return Ok(None) };
+        let (form, guard) = (env.handle, &in_form.page);
+        let page = guard.handle;
+        // SAFETY: each handle is used while its owner is open; each buffer is
+        // as long as said.
         unsafe {
-            let form = b.FPDFDOC_InitFormFillEnvironment(doc.handle, &mut info.base);
-            let page = b.FPDF_LoadPage(doc.handle, 0);
-            if page.is_null() || form.is_null() {
-                if !form.is_null() {
-                    b.FPDFDOC_ExitFormFillEnvironment(form);
-                }
-                return Ok(None);
-            }
-            b.FORM_OnAfterLoadPage(page, form);
             let mut taken = Vec::new();
             if let Some(presses) = presses {
-                info.page = page;
+                info.set_page(page);
                 for &index in presses {
                     // ctypes' c_int: the index's low 32 bits.
-                    let a = b.FPDFPage_GetAnnot(page, index as c_int);
-                    if a.is_null() {
-                        b.FORM_OnBeforeClosePage(page, form);
-                        b.FPDF_ClosePage(page);
-                        b.FPDFDOC_ExitFormFillEnvironment(form);
+                    let Some(annot) = guard.annot(index as c_int) else {
                         bail!("forms-press: no annotation {index} to press");
-                    }
+                    };
+                    let a = annot.handle;
                     let mut rect = FS_RECTF { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
                     b.FPDFAnnot_GetRect(a, &mut rect);
                     let x = (rect.left as f64 + rect.right as f64) / 2.0;
@@ -211,26 +259,27 @@ impl Lib {
                     let up = b.FORM_OnLButtonUp(form, page, 0, x, y);
                     // Python's `down and up`, held to be true.
                     taken.push(down != 0 && up != 0);
-                    b.FPDFPage_CloseAnnot(a);
                 }
                 b.FORM_ForceToKillFocus(form);
             }
             let mut given = Vec::new();
             for i in 0..b.FPDFPage_GetAnnotCount(page) {
-                let a = b.FPDFPage_GetAnnot(page, i);
-                if a.is_null() {
+                let Some(annot) = guard.annot(i) else {
                     given.push(None);
                     continue;
-                }
-                given.push(u16_text(|p, n| b.FPDFAnnot_GetAP(a, 0, p as *mut FPDF_WCHAR, n)));
-                b.FPDFPage_CloseAnnot(a);
+                };
+                given.push(u16_text(|p, n| b.FPDFAnnot_GetAP(annot.handle, 0, p as *mut FPDF_WCHAR, n)));
             }
             let mut writer =
                 Writer { base: FPDF_FILEWRITE { version: 1, WriteBlock: Some(write_block) }, bytes: Vec::new() };
-            let saved = b.FPDF_SaveAsCopy(doc.handle, &mut writer.base, 0);
-            b.FORM_OnBeforeClosePage(page, form);
-            b.FPDF_ClosePage(page);
-            b.FPDFDOC_ExitFormFillEnvironment(form);
+            // The Writer's own pointer, cast: write_block reaches the Writer
+            // through it.
+            let saved = b.FPDF_SaveAsCopy(doc.handle, (&raw mut writer).cast::<FPDF_FILEWRITE>(), 0);
+            // As pdfium.py: the page out of the form and closed, the
+            // environment exited, then the document closed.
+            drop(in_form);
+            drop(env);
+            drop(info);
             drop(doc);
             if saved == 0 {
                 bail!("PDFium didn't save the file");

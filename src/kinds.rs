@@ -353,7 +353,7 @@ fn kids(lib: &Lib, _: &str, files: &Files) -> Result<String> {
 
 fn info(lib: &Lib, _: &str, files: &Files) -> Result<String> {
     let made = pdf(&Page { info: Some(file(files, "obj")?), objects: opt(files, "objects"), ..Page::default() })?;
-    Ok(match lib.meta(&made, file(files, "tag")?)? {
+    Ok(match lib.meta(&made, file(files, "tag")?) {
         None => "no-document".into(),
         Some(text) => format!("text {}", esc(&text)),
     })

@@ -3,6 +3,7 @@
 //! pdfium.py's `write_cases` and `cases`.
 
 use std::collections::{BTreeSet, HashSet};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::process::Command;
@@ -33,6 +34,8 @@ pub fn generate(loaded: &Loaded, set: &Set, generator: &Generator, out: &Path) -
         }
         How::Kept => bail!("{}: kept as it is, with no generator", set.name),
     };
+    // The allowlisted environment alone (env.rs): no token reaches it.
+    command.env_clear().envs(crate::env::clean());
     let status = command.status().with_context(|| format!("{}: running {what}", set.name))?;
     if !status.success() {
         bail!("{}: {what} failed: {status}", set.name);
@@ -100,20 +103,77 @@ pub fn compare(loaded: &Loaded, set: &Set, generator: &Generator, out: &mut dyn 
     Ok(wrong)
 }
 
+/// The regular files directly in `dir`: anything else there (a link, a
+/// folder, a device) refused, naming `what`.
+fn regular_files(dir: &Path, what: &str) -> Result<BTreeSet<std::ffi::OsString>> {
+    let mut out = BTreeSet::new();
+    for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            bail!("{what}: {} isn't a regular file: nothing was written", entry.path().display());
+        }
+        out.insert(entry.file_name());
+    }
+    Ok(out)
+}
+
 /// The generator's cases written into the set, cases/ and cases.tsv, in
-/// place of any there.
+/// place of any there. A cases/ or cases.tsv that is a link, or a cases/
+/// holding anything but regular files, is refused before anything is
+/// written; only the regular files directly in cases/ are removed.
 pub fn write(loaded: &Loaded, set: &Set, generator: &Generator, out: &mut dyn Write) -> Result<()> {
+    let cases = set.folder.join("cases");
+    let tsv = set.folder.join("cases.tsv");
+    let refuse = |path: &Path, dir: bool| -> Result<()> {
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+            Ok(m) if m.is_symlink() => {
+                bail!("{}: {} is a link: nothing was written", set.name, path.display())
+            }
+            Ok(m) if m.is_dir() != dir => bail!(
+                "{}: {} isn't a {}: nothing was written",
+                set.name,
+                path.display(),
+                if dir { "folder" } else { "file" }
+            ),
+            Ok(_) => Ok(()),
+        }
+    };
+    refuse(&cases, true)?;
+    refuse(&tsv, false)?;
+    let old = if cases.exists() { regular_files(&cases, &set.name)? } else { BTreeSet::new() };
     let tmp = tempfile::tempdir()?;
     generate(loaded, set, generator, tmp.path())?;
-    let cases = set.folder.join("cases");
+    let made = tmp.path().join("cases");
+    let new = if made.is_dir() {
+        regular_files(&made, &format!("{}: what the generator wrote", set.name))?
+    } else {
+        BTreeSet::new()
+    };
     std::fs::create_dir_all(&cases)?;
-    for file in listing(&cases)? {
+    for file in old {
         std::fs::remove_file(cases.join(file))?;
     }
-    for file in listing(&tmp.path().join("cases"))? {
-        std::fs::copy(tmp.path().join("cases").join(&file), cases.join(&file))?;
+    for file in new {
+        let at = cases.join(&file);
+        let mut to = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&at)
+            .with_context(|| format!("writing {}", at.display()))?;
+        to.write_all(&std::fs::read(made.join(&file))?).with_context(|| format!("writing {}", at.display()))?;
     }
-    std::fs::copy(tmp.path().join("cases.tsv"), set.folder.join("cases.tsv"))?;
+    // cases.tsv by a new file renamed over it, which replaces a link rather
+    // than following it.
+    let fresh = set.folder.join(format!(".cases.tsv.{}.tmp", std::process::id()));
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&fresh)
+        .and_then(|mut f| f.write_all(&std::fs::read(tmp.path().join("cases.tsv"))?))
+        .with_context(|| format!("writing {}", fresh.display()))?;
+    std::fs::rename(&fresh, &tsv).with_context(|| format!("writing {}", tsv.display()))?;
     writeln!(out, "{}: {} cases written", set.name, read_cases(&set.folder)?.len())?;
     Ok(())
 }

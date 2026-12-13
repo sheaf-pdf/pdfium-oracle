@@ -3,11 +3,13 @@
 
 use std::cell::RefCell;
 use std::ffi::{c_int, c_uchar, c_ulong, c_void};
+use std::marker::PhantomData;
+use std::ptr::null;
 
 use anyhow::Result;
 use pdfium_render::prelude::*;
 
-use super::{Lib, PAGES, c_str};
+use super::{Bindings, Doc, Lib, PAGES, c_string};
 use crate::fmt::num;
 
 /// What PDFium has been given of the file, and what it asked for since the
@@ -51,10 +53,25 @@ struct Hints<'a> {
     feed: &'a Feed<'a>,
 }
 
+/// An availability provider that destroys itself, after its document
+/// closes and before the structures it was given are.
+struct Provider<'a> {
+    b: Bindings,
+    handle: FPDF_AVAIL,
+    _given: PhantomData<&'a ()>,
+}
+
+impl Drop for Provider<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from FPDFAvail_Create and is destroyed once.
+        unsafe { self.b.FPDFAvail_Destroy(self.handle) }
+    }
+}
+
 unsafe extern "C" fn is_avail(this: *mut FX_FILEAVAIL, at: usize, length: usize) -> FPDF_BOOL {
-    // SAFETY: `this` is the base of the Avail PDFium was given, alive while
-    // its availability provider is.
-    let feed = unsafe { (*(this as *const Avail)).feed };
+    // SAFETY: `this` is the Avail's own pointer, cast, which PDFium was
+    // given; it is alive while its availability provider is.
+    let feed = unsafe { (*this.cast::<Avail>()).feed };
     let have = feed.have.borrow();
     match at.checked_add(length) {
         Some(end) if end <= feed.data.len() => have[at..end].iter().all(|h| *h) as FPDF_BOOL,
@@ -64,19 +81,24 @@ unsafe extern "C" fn is_avail(this: *mut FX_FILEAVAIL, at: usize, length: usize)
 
 unsafe extern "C" fn add_segment(this: *mut FX_DOWNLOADHINTS, at: usize, length: usize) {
     // SAFETY: as is_avail's, for the Hints.
-    let feed = unsafe { (*(this as *const Hints)).feed };
+    let feed = unsafe { (*this.cast::<Hints>()).feed };
     feed.wanted.borrow_mut().push((at, length));
 }
 
 unsafe extern "C" fn get_block(param: *mut c_void, at: c_ulong, buffer: *mut c_uchar, length: c_ulong) -> c_int {
     // SAFETY: `param` is the Feed the FPDF_FILEACCESS was given; PDFium gives
-    // `length` writable bytes at `buffer`.
+    // `length` writable bytes at `buffer`, which isn't null where it asks any.
     unsafe {
         let feed = &*(param as *const Feed);
         let (at, length) = (at as usize, length as usize);
         match at.checked_add(length) {
             Some(end) if end <= feed.data.len() => {
-                std::ptr::copy_nonoverlapping(feed.data[at..end].as_ptr(), buffer, length);
+                if length > 0 {
+                    if buffer.is_null() {
+                        return 0;
+                    }
+                    std::ptr::copy_nonoverlapping(feed.data[at..end].as_ptr(), buffer, length);
+                }
                 1
             }
             _ => 0,
@@ -103,10 +125,12 @@ impl std::fmt::Display for Said {
 impl Lib {
     /// pdfium.py's `avail`: the file given PDFium only as its availability
     /// API asks, its first 1,024 bytes to start with, opened by `password`
-    /// if there is one; what each stage took, as the answer's words.
+    /// (its bytes, to the first NUL, as pdfium.py passed them; NULL where
+    /// there is none) if there is one; what each stage took, as the answer's
+    /// words.
     pub fn avail(&self, data: &[u8], password: Option<&[u8]>) -> Result<Vec<String>> {
         let b = self.b;
-        let password = password.map(c_str).transpose()?;
+        let password = password.map(c_string);
         let feed = Feed {
             data,
             have: RefCell::new(vec![false; data.len()]),
@@ -140,24 +164,30 @@ impl Lib {
             }
             Said::Stuck
         };
+        // Each structure is given PDFium as its own pointer, cast, and is
+        // reached only through that pointer while PDFium may.
+        let (avail_ptr, hints_ptr) =
+            ((&raw mut avail).cast::<FX_FILEAVAIL>(), (&raw mut hints).cast::<FX_DOWNLOADHINTS>());
         // SAFETY: the structures and the feed outlive the provider, which is
         // destroyed before they are; each handle is used while it's open.
         unsafe {
-            let handle = b.FPDFAvail_Create(&mut avail.base, &mut access);
-            let hints_ptr: *mut FX_DOWNLOADHINTS = &mut hints.base;
+            let provider = Provider { b, handle: b.FPDFAvail_Create(avail_ptr, &raw mut access), _given: PhantomData };
+            let handle = provider.handle;
             let mut out = vec!["linearized".to_string(), b.FPDFAvail_IsLinearized(handle).to_string()];
             let said = until(&mut || b.FPDFAvail_IsDocAvail(handle, hints_ptr));
             out.extend(["doc".into(), said.to_string(), "open".into(), feed.got().to_string()]);
             let doc = match said {
-                Said::Number(1) => b.FPDFAvail_GetDocument(handle, password),
+                Said::Number(1) => {
+                    (self.raw.avail_get_document)(handle, password.as_ref().map_or(null(), |p| p.as_ptr()))
+                }
                 _ => std::ptr::null_mut(),
             };
             if doc.is_null() {
-                b.FPDFAvail_Destroy(handle);
                 out.extend(["no-document".into(), "got".into(), feed.got().to_string(), "of".into()]);
                 out.push(data.len().to_string());
                 return Ok(out);
             }
+            let document = Doc { b, handle: doc, _data: PhantomData };
             let count = b.FPDF_GetPageCount(doc);
             let first = b.FPDFAvail_GetFirstPageNum(doc);
             out.extend(["count".into(), count.to_string(), "first".into(), first.to_string()]);
@@ -165,18 +195,17 @@ impl Lib {
             for index in order {
                 let before = feed.got();
                 let said = until(&mut || b.FPDFAvail_IsPageAvail(handle, index, hints_ptr));
-                let page = b.FPDF_LoadPage(doc, index);
-                let mut size = "null".to_string();
-                if !page.is_null() {
-                    size = num(b.FPDF_GetPageWidthF(page) as f64);
-                    b.FPDF_ClosePage(page);
-                }
+                let size = match document.page(index) {
+                    Some(page) => num(b.FPDF_GetPageWidthF(page.handle) as f64),
+                    None => "null".to_string(),
+                };
                 out.extend([";".into(), "page".into(), index.to_string(), said.to_string(), "took".into()]);
                 out.extend([(feed.got() - before).to_string(), "width".into(), size]);
             }
             out.extend([";".into(), "got".into(), feed.got().to_string(), "of".into(), data.len().to_string()]);
-            b.FPDF_CloseDocument(doc);
-            b.FPDFAvail_Destroy(handle);
+            // As pdfium.py: the document closed, then the provider destroyed.
+            drop(document);
+            drop(provider);
             Ok(out)
         }
     }

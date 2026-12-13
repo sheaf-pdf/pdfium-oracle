@@ -1,6 +1,6 @@
 [package]
 name = "pdfium-oracle"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -14,7 +14,13 @@ publish = false
 [dependencies]
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
+# Unpacks a fetched build's archive in Rust, each entry held to a regular
+# file or a folder at a plain relative path.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 glob = "0.3"
+# The few functions pdfium-render's bindings take as `&str` where pdfium.py
+# passed bytes, resolved from the same library by the same path.
+libloading = "0.9"
 # Inflates the /FlateDecode streams PDFium's FPDF_SaveAsCopy writes, as
 # pdfium.py's zlib.decompress did, and compresses the CMYK check's page.
 miniz_oxide = { version = "0.8", features = ["with-alloc"] }
@@ -28,6 +34,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 toml = "0.9"
 
@@ -36,6 +43,3 @@ unsafe_code = "deny"
 
 [lints.clippy]
 dbg_macro = "deny"
-
-[profile.release]
-debug = 1
