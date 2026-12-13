@@ -1027,6 +1027,7 @@ mod tests {
         let lock = Lock {
             build: "8152".into(),
             repository: REPOSITORY.into(),
+            tool: None,
             archive: Archives {
                 linux_x64: Archive { name: LINUX_X64.into(), sha256: "0".repeat(64), library_sha256: lock_sha },
             },

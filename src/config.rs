@@ -109,6 +109,11 @@ pub struct Lock {
     pub repository: String,
     /// Each platform's archive.
     pub archive: Archives,
+    /// The pdfium-oracle version whose answers the consumer's records are,
+    /// `X.Y.Z`: `record` refuses another version, `check` and `run` warn,
+    /// and the release action installs it.
+    #[serde(default)]
+    pub tool: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,6 +135,20 @@ pub struct Archive {
     /// can fetch the build, which then names it, but binds nothing.
     #[serde(default)]
     pub library_sha256: Option<String>,
+}
+
+/// Whether a name is a version as the tool's releases are named: `X.Y.Z`,
+/// each a number, with an optional pre-release `-` and letters, digits and
+/// dots.
+fn version_name(v: &str) -> bool {
+    let (core, pre) = match v.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (v, None),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        && pre.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.'))
 }
 
 /// The repository pdfium-binaries' builds come from where no lock names one.
@@ -231,6 +250,11 @@ impl Lock {
         if let Some(l) = &archive.library_sha256 {
             archive.library_sha256 = Some(sha256_hex("[archive.linux-x64] library_sha256", l)?);
         }
+        if let Some(tool) = &self.tool
+            && !version_name(tool)
+        {
+            bail!("tool {tool:?} isn't a pdfium-oracle version, X.Y.Z");
+        }
         Ok(())
     }
 }
@@ -297,6 +321,27 @@ impl Loaded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_version_is_x_y_z() {
+        for good in ["0.1.0", "12.0.3", "1.0.0-rc.1"] {
+            assert!(version_name(good), "{good}");
+        }
+        for bad in ["", "0.1", "v0.1.0", "0.1.0.1", "0..1", "0.1.x", "0.1.0-", "0.1.0-a/b", "0.1.0+build"] {
+            assert!(!version_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_repositorys_own_lock_names_this_version() {
+        let loaded = Loaded::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("pdfium-oracle.toml")).unwrap();
+        assert_eq!(loaded.lock().unwrap().tool.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        for dir in ["examples/pdf-lint", "examples/ccitt"] {
+            let loaded =
+                Loaded::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir).join("pdfium-oracle.toml")).unwrap();
+            assert_eq!(loaded.lock().unwrap().tool.as_deref(), Some(env!("CARGO_PKG_VERSION")), "{dir}");
+        }
+    }
 
     #[test]
     fn the_examples_read() {

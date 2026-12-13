@@ -476,3 +476,24 @@ fn a_generator_has_the_allowlist_alone() {
     assert!(!env.contains("TOKEN"), "{env}");
     assert!(env.contains("PDFIUM_ORACLE_X=kept"), "{env}");
 }
+
+/// `record` refuses to write answers with another version than the one the
+/// lock names, before it binds anything.
+#[test]
+fn record_refuses_another_version_than_the_locks() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = dir.path().join("tests/set");
+    std::fs::create_dir_all(set.join("cases")).unwrap();
+    std::fs::write(set.join("cases.tsv"), "").unwrap();
+    std::fs::write(dir.path().join("pdfium-oracle.toml"), "[[set]]\npath = \"tests/set\"\ngenerator = \"none\"\n")
+        .unwrap();
+    let lock = std::fs::read_to_string(here().join("pdfium-oracle.lock")).unwrap();
+    let other = lock.replace(&format!("tool = \"{}\"", env!("CARGO_PKG_VERSION")), "tool = \"9.9.9\"");
+    assert_ne!(lock, other);
+    std::fs::write(dir.path().join("pdfium-oracle.lock"), other).unwrap();
+    let out = Command::new(TOOL).args(["record", "--build", "8152"]).current_dir(dir.path()).output().unwrap();
+    assert!(!out.status.success());
+    let err = text(&out.stderr);
+    assert!(err.contains("names pdfium-oracle 9.9.9"), "{err}");
+    assert!(!dir.path().join("target").exists(), "nothing fetched or bound");
+}

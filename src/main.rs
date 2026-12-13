@@ -368,6 +368,23 @@ fn bind(bound: &Bound, loaded: &Loaded, args: &LibArgs) -> Result<(pdfium::Lib, 
     Ok((load_checked(&resolved)?, resolved.build))
 }
 
+/// The version the lock names, where it names one other than this tool's.
+fn other_tool(loaded: &Loaded) -> Option<&str> {
+    let tool = loaded.lock.as_ref()?.tool.as_deref()?;
+    (tool != env!("CARGO_PKG_VERSION")).then_some(tool)
+}
+
+/// A warning that the answers come from another version than the lock's.
+fn warn_other_tool(loaded: &Loaded) {
+    if let Some(tool) = other_tool(loaded) {
+        eprintln!(
+            "pdfium-oracle: warning: pdfium-oracle.lock names pdfium-oracle {tool}, and this is {}: an answer may differ \
+             for that alone",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+}
+
 /// Whether the build a command binds will be known: not where `--lib` or
 /// `$PDFIUM_ORACLE_LIB` names the library with no `--build`.
 fn names_build(bound: &Bound, args: &LibArgs) -> bool {
@@ -553,6 +570,7 @@ fn run(cli: Cli) -> Result<bool> {
             let chosen = sets(&loaded, &s)?;
             let only = case_filter(&case, &chosen)?;
             let (lib, _) = bind(bound, &loaded, &lib)?;
+            warn_other_tool(&loaded);
             for (set, _) in &chosen {
                 set::run(&lib, set, &only, &mut out)?;
             }
@@ -562,6 +580,7 @@ fn run(cli: Cli) -> Result<bool> {
             let chosen = sets(&loaded, &s)?;
             let only = case_filter(&case, &chosen)?;
             let (lib, build) = bind(bound, &loaded, &lib)?;
+            warn_other_tool(&loaded);
             let mut failed = 0;
             for (set, _) in &chosen {
                 failed += set::check(&lib, set, build.as_deref(), &only, case.is_some(), &mut out)?.0;
@@ -572,6 +591,13 @@ fn run(cli: Cli) -> Result<bool> {
             let chosen = sets(&loaded, &s)?;
             if !names_build(bound, &lib) {
                 bail!("record: --lib and $PDFIUM_ORACLE_LIB name no build: --build N says which build the library is");
+            }
+            if let Some(tool) = other_tool(&loaded) {
+                bail!(
+                    "record: pdfium-oracle.lock names pdfium-oracle {tool}, and this is {}: the answers would be another \
+                     version's (install {tool}, or change the lock's tool where the records move to this version)",
+                    env!("CARGO_PKG_VERSION")
+                );
             }
             let (lib, build) = bind(bound, &loaded, &lib)?;
             let Some(build) = build else { bail!("record: --build names the build the answers are PDFium's at") };
