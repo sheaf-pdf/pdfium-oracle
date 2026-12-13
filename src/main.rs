@@ -327,7 +327,7 @@ fn binding(bound: &Bound, loaded: &Loaded, args: &LibArgs) -> Result<Resolved> {
 /// here: its SHA-256 as resolved, and its symbols and headers as the
 /// baseline's. A check made before the tool ran again isn't trusted. The
 /// file is opened once, and what is checked is what is loaded: its bytes
-/// read from that open file, and the library loaded through it
+/// read from that open file, and (on Linux) the library loaded through it
 /// (/proc/self/fd), so that the file can't be swapped in between.
 fn load_checked(r: &Resolved) -> Result<pdfium::Lib> {
     use std::io::Read;
@@ -349,7 +349,13 @@ fn load_checked(r: &Resolved) -> Result<pdfium::Lib> {
         );
     }
     drop(bytes);
-    let opened = PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    // Linux names the open file in /proc; elsewhere the library is loaded by
+    // the path it was read from.
+    let opened = if cfg!(target_os = "linux") {
+        PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+    } else {
+        r.lib.clone()
+    };
     let lib = pdfium::Lib::load(&opened).with_context(|| format!("binding {}", r.lib.display()))?;
     drop(file);
     Ok(lib)

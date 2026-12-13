@@ -210,8 +210,9 @@ processes, these among them.
 
 **What is checked is what is loaded.** In the process that binds it, the
 tool opens the library once, hashes it and runs the compatibility check on
-the bytes it read, and loads the library through that open file. A check
-made before the tool ran itself again isn't trusted.
+the bytes it read, and loads the library through that open file (on Linux;
+elsewhere by its path, just after). A check made before the tool ran itself
+again isn't trusted.
 
 ## Compatibility
 
