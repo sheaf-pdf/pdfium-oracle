@@ -1,14 +1,21 @@
 name: Release
 
 # A tag `vX.Y.Z` (the manifest's version) builds the Linux x64 binary, runs
-# every check on it, attests it, tries the action on it, and makes the
-# release, its notes the tag's message. Run by hand, it does all but the
-# release: the archive and its attestation are the run's artifact alone.
+# every check on it, attests it, tries the action on it, makes the release,
+# its notes the tag's message, and tries the action from the release. Run by
+# hand, it does all but the release: the archive and its attestation are the
+# run's artifact alone. Run by hand with `installed`, it only tries the
+# action from that version's release.
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      installed:
+        description: Only try the action from this version's release (X.Y.Z)
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -19,6 +26,7 @@ env:
 jobs:
   build:
     name: Build, check and attest
+    if: inputs.installed == '' || inputs.installed == null
     # The oldest supported runner, for the oldest glibc the binary needs.
     runs-on: ubuntu-22.04
     permissions:
@@ -114,16 +122,26 @@ jobs:
         with:
           name: release
           path: dist
+      # The notes are the annotated tag's message, read from the API: the job
+      # has no checkout, and gh's --notes-from-tag reads a local one.
       - name: The release, its notes the tag's message
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" \
+            --jq 'select(.object.type == "tag") | .object.sha')
+          if [ -z "$tag" ]; then
+            echo "::error::$GITHUB_REF_NAME isn't an annotated tag: its message is the release's notes"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag" --jq .message > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "pdfium-oracle $GITHUB_REF_NAME" --notes-from-tag dist/*
+            --title "pdfium-oracle $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" dist/*
 
   installed:
     name: The action, from the release
     needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || inputs.installed != '') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -131,8 +149,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # The version from the repository's own lock, as a consumer's.
+      # The version from the repository's own lock, as a consumer's, or the
+      # one asked for by hand.
       - uses: ./
+        with:
+          version: ${{ inputs.installed }}
       - name: The installed binary asks the repository's own set
         run: |
           pdfium-oracle --version
