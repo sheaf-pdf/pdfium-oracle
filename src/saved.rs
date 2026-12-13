@@ -259,9 +259,13 @@ fn value_at(data: &[u8], i: usize, depth: usize) -> Result<(Value, usize)> {
 }
 
 /// Each object of a file PDFium saved, by its number: its value, and its
-/// stream's bytes (inflated where it says /FlateDecode) or None. As
-/// pdfium.py's `re.finditer(rb"(?m)^(\d+) 0 obj\s*")`, every line that
-/// starts so is an object, stream data's lines among them.
+/// stream's bytes (inflated where it says /FlateDecode) or None. Each line
+/// that starts `N 0 obj` is an object, as pdfium.py's
+/// `re.finditer(rb"(?m)^(\d+) 0 obj\s*")` found them, but for a line in
+/// an object's body or its stream's data: the search goes on where the
+/// object ends, where pdfium.py's went on in its body and read a line
+/// `N 0 obj` in stream data (an XMP `/Metadata` stream, which PDFium saves
+/// uncompressed) as object N.
 pub struct Objects {
     order: Vec<u64>,
     by_number: HashMap<u64, (Value, Option<Vec<u8>>)>,
@@ -281,6 +285,8 @@ impl Objects {
                 continue;
             };
             let (v, i) = value(data, end)?;
+            // Where the object ends: past its value, or its stream's data.
+            let mut past = i;
             let mut stream = None;
             if let Some(s) = stream_head(&data[i..(i + 16).min(data.len())]) {
                 let Some(Value::Num(length)) = v.get(b"Length") else {
@@ -289,9 +295,9 @@ impl Objects {
                 if !length.is_finite() {
                     bail!("a saved stream's /Length isn't a whole number");
                 }
-                let start = i + s;
-                let length = length.trunc().max(0.0) as usize;
-                let bytes = &data[start.min(data.len())..(start.saturating_add(length)).min(data.len())];
+                let start = (i + s).min(data.len());
+                past = start.saturating_add(length.trunc().max(0.0) as usize).min(data.len());
+                let bytes = &data[start..past];
                 stream = Some(match v.get(b"Filter") {
                     Some(f) if f.is_bytes(b"FlateDecode") => miniz_oxide::inflate::decompress_to_vec_zlib(bytes)
                         .map_err(|e| anyhow!("a saved stream doesn't inflate: {e:?}"))?,
@@ -302,8 +308,8 @@ impl Objects {
             if out.by_number.insert(number, (v, stream)).is_none() {
                 out.order.push(number);
             }
-            // The search goes on from the match's end, as finditer's does.
-            at = end;
+            // The search goes on from the next line's start after it.
+            at = past;
             if at > 0 && data[at - 1] != b'\n' {
                 match data[at..].iter().position(|&c| c == b'\n') {
                     Some(p) => at += p + 1,
@@ -498,6 +504,22 @@ pub mod tests {
             let e = content_word(word.as_bytes()).unwrap_err().to_string();
             assert!(e.contains("can't read as PDFium does"), "{word}: {e}");
         }
+    }
+
+    /// A line `N 0 obj` in an object's stream data isn't an object: the
+    /// object before it keeps its number, and the one after is read.
+    #[test]
+    fn objects_are_never_read_out_of_stream_data() {
+        let meta = b"<x>\n4 0 obj\n<< /AS /Fake >>\nendobj\n</x>";
+        let mut data = b"%PDF-1.7\n4 0 obj\n<< /T (f) >>\nendobj\n".to_vec();
+        data.extend_from_slice(format!("7 0 obj\n<< /Type /Metadata /Length {} >>\nstream\n", meta.len()).as_bytes());
+        data.extend_from_slice(meta);
+        data.extend_from_slice(b"\nendstream\nendobj\n8 0 obj\n<< /V (g) >>\nendobj\n");
+        let objects = Objects::read(&data).unwrap();
+        assert_eq!(objects.order, [4, 7, 8]);
+        assert!(objects.get(8).unwrap().0.get(b"V").is_some_and(|v| v.is_bytes(b"g")));
+        assert!(objects.get(4).unwrap().0.get(b"T").is_some_and(|t| t.is_bytes(b"f")));
+        assert_eq!(objects.get(7).unwrap().1.as_deref(), Some(meta.as_slice()));
     }
 
     #[test]
