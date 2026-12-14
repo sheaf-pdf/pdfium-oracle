@@ -427,7 +427,11 @@ name every kind and case whose answer moves, and why. A consumer then
 records again at the same build, and judges its own code against the
 corrected answers. A patch version never changes an answer at the same
 build. A version that gains a kind and moves no answer is a patch, so two
-versions of the same minor answer alike every question both can ask.
+versions of the same minor answer alike every question both can ask. A
+lock still names one version whole: with any other, a patch of its minor
+among them, `check` and `run` warn and `record` refuses, since a record is
+the answers of the version its lock names. Moving a lock to a patch of its
+minor asks for no answer to be judged again.
 
 ## In CI
 
