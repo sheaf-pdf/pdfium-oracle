@@ -21,17 +21,17 @@ Each release holds the Linux x86_64 binary, built and attested by the
 release workflow. To download and verify it:
 
 ```sh
-gh release download v0.2.0 --repo sheaf-pdf/pdfium-oracle --pattern '*.tar.gz*'
-sha256sum --check pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz.sha256
-gh attestation verify pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz \
+gh release download v0.2.1 --repo sheaf-pdf/pdfium-oracle --pattern '*.tar.gz*'
+sha256sum --check pdfium-oracle-v0.2.1-x86_64-unknown-linux-gnu.tar.gz.sha256
+gh attestation verify pdfium-oracle-v0.2.1-x86_64-unknown-linux-gnu.tar.gz \
   --repo sheaf-pdf/pdfium-oracle --signer-workflow sheaf-pdf/pdfium-oracle/.github/workflows/release.yml
-tar -xzf pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf pdfium-oracle-v0.2.1-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 Or build it from its tag:
 
 ```sh
-cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.2.0
+cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.2.1
 ```
 
 Or from a clone:
@@ -316,7 +316,7 @@ exclude = ["CHANGELOG.md", "vendor"]
 ```toml
 build = "8152"
 repository = "bblanchon/pdfium-binaries"
-tool = "0.2.0"
+tool = "0.2.1"
 
 [archive.linux-x64]
 name = "pdfium-linux-x64.tgz"
@@ -426,7 +426,8 @@ Such a fix is a minor version while the tool is 0.x, and its release notes
 name every kind and case whose answer moves, and why. A consumer then
 records again at the same build, and judges its own code against the
 corrected answers. A patch version never changes an answer at the same
-build.
+build. A version that gains a kind and moves no answer is a patch, so two
+versions of the same minor answer alike every question both can ask.
 
 ## In CI
 
@@ -442,7 +443,7 @@ steps:
   - uses: actions/checkout@v7
     with:
       persist-credentials: false
-  - uses: sheaf-pdf/pdfium-oracle@v0.2.0
+  - uses: sheaf-pdf/pdfium-oracle@v0.2.1
   - run: pdfium-oracle check && pdfium-oracle cases
 ```
 
