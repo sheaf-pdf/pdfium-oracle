@@ -6,7 +6,7 @@
 build = "8152"
 repository = "bblanchon/pdfium-binaries"
 # The pdfium-oracle version the answers are recorded with.
-tool = "0.1.0"
+tool = "0.2.0"
 
 [archive.linux-x64]
 name = "pdfium-linux-x64.tgz"

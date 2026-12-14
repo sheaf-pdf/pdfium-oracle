@@ -1,7 +1,8 @@
 # Progress: the Rust port of pdfium.py
 
-**Status: v0.1.0, the port with the review's fixes, ccitt's adoption and
-the audit's fixes.** It ports every kind of `oracle/pdfium.py` and the
+**Status: v0.2.0, which writes `forms-ap`'s numbers as the file writes
+them (see [below](#forms-aps-numbers-as-written-v020)). v0.1.0 was the
+port with the review's fixes, ccitt's adoption and the audit's fixes.** It ports every kind of `oracle/pdfium.py` and the
 check of `oracle/cmyk_lut.py`, and fixes a review's 16 findings and its
 cheap nits, what ccitt's adoption turned up, and the 14 replies an audit
 found pdfium.py (and so the port) read otherwise than PDFium gave them.
@@ -183,7 +184,7 @@ lacked were ported (`e9befc6d`: pins read `tests/`; `9cdc41e0`: `.objects`
 through `bodies`). Python's output was matched for `run`, `record`,
 `cases`, `pins` and the bump preview (`--build 8206` with a `.differs`).
 
-## forms-ap's numbers as written (after v0.1.0)
+## forms-ap's numbers as written (v0.2.0)
 
 - **Why:** chromium/8206 reads an integer past 32 bits as the number, or the
   type's limit, where 8152 read 0. `forms-ap` read the saved content with

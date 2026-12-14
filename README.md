@@ -21,17 +21,17 @@ Each release holds the Linux x86_64 binary, built and attested by the
 release workflow. To download and verify it:
 
 ```sh
-gh release download v0.1.0 --repo sheaf-pdf/pdfium-oracle --pattern '*.tar.gz*'
-sha256sum --check pdfium-oracle-v0.1.0-x86_64-unknown-linux-gnu.tar.gz.sha256
-gh attestation verify pdfium-oracle-v0.1.0-x86_64-unknown-linux-gnu.tar.gz \
+gh release download v0.2.0 --repo sheaf-pdf/pdfium-oracle --pattern '*.tar.gz*'
+sha256sum --check pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+gh attestation verify pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz \
   --repo sheaf-pdf/pdfium-oracle --signer-workflow sheaf-pdf/pdfium-oracle/.github/workflows/release.yml
-tar -xzf pdfium-oracle-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 Or build it from its tag:
 
 ```sh
-cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.1.0
+cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.2.0
 ```
 
 Or from a clone:
@@ -316,7 +316,7 @@ exclude = ["CHANGELOG.md", "vendor"]
 ```toml
 build = "8152"
 repository = "bblanchon/pdfium-binaries"
-tool = "0.1.0"
+tool = "0.2.0"
 
 [archive.linux-x64]
 name = "pdfium-linux-x64.tgz"
@@ -440,7 +440,7 @@ steps:
   - uses: actions/checkout@v7
     with:
       persist-credentials: false
-  - uses: sheaf-pdf/pdfium-oracle@v0.1.0
+  - uses: sheaf-pdf/pdfium-oracle@v0.2.0
   - run: pdfium-oracle check && pdfium-oracle cases
 ```
 
