@@ -8,7 +8,7 @@ use std::ffi::c_int;
 use anyhow::{Result, bail};
 
 use crate::ap;
-use crate::fmt::{esc, f32, num};
+use crate::fmt::esc;
 use crate::pdfium::Saved;
 use crate::saved::{DEPTH, Objects, Value};
 
@@ -57,16 +57,6 @@ fn annotations(
         .collect()
 }
 
-/// A stream's `/BBox` and `/Matrix` as four and six numbers.
-fn numbers(v: Option<Value>, len: usize) -> Option<Vec<f64>> {
-    match v {
-        Some(Value::Array(a)) if a.len() == len => {
-            a.iter().map(|x| if let Value::Num(n, _) = x { Some(*n) } else { None }).collect()
-        }
-        _ => None,
-    }
-}
-
 /// A stream's `/BBox` and `/Matrix` as four and six numbers' words, as
 /// the file writes them.
 fn written(v: Option<Value>, len: usize) -> Option<Vec<String>> {
@@ -76,18 +66,6 @@ fn written(v: Option<Value>, len: usize) -> Option<Vec<String>> {
         }
         _ => None,
     }
-}
-
-fn box_words(bbox: &[f64], matrix: &[f64]) -> Result<String> {
-    let mut words = vec!["bbox".to_string()];
-    for v in bbox {
-        words.push(num(f32(*v)?));
-    }
-    words.push("matrix".into());
-    for v in matrix {
-        words.push(num(f32(*v)?));
-    }
-    Ok(words.join(" "))
 }
 
 /// pdfium.py's `forms_ap`: each widget's `/AP /N` as the saved file has
@@ -172,7 +150,9 @@ fn value_word(value: Option<&Value>) -> String {
 }
 
 /// pdfium.py's `forms_ap_all`: every appearance of each of page 0's
-/// widgets, read back from the saved file.
+/// widgets, read back from the saved file, its `/BBox` and `/Matrix` as
+/// the file writes them (`1 0 0 1 0 0` where it has no `/Matrix`) and its
+/// content read by `ap::items`.
 pub fn forms_ap_all(saved: &Saved) -> Result<Vec<String>> {
     let objects = Objects::read(&saved.bytes)?;
     let annots = annotations("forms-ap-all", &objects, saved.given.len(), |v| Ok(get(&objects, v)))?;
@@ -181,15 +161,17 @@ pub fn forms_ap_all(saved: &Saved) -> Result<Vec<String>> {
     let stream = |value: &Value, wheref: &dyn Fn() -> String| -> Result<Option<(Vec<u8>, String)>> {
         let Value::Ref(n, _) = value else { return Ok(None) };
         let Some((dictionary, Some(content))) = objects.get(*n) else { return Ok(None) };
-        let bbox = get(&objects, dictionary.get(b"BBox"));
+        let bbox = written(get(&objects, dictionary.get(b"BBox")), 4);
+        // No `/Matrix` is the identity, ISO 32000-2's default.
         let matrix = match get(&objects, dictionary.get(b"Matrix")) {
-            None => Some(Value::Array(crate::fmt::IDENTITY.iter().map(|v| Value::Num(*v, Vec::new())).collect())),
-            m => m,
+            None => Some(["1", "0", "0", "1", "0", "0"].map(String::from).to_vec()),
+            m => written(m, 6),
         };
-        let (Some(bbox), Some(matrix)) = (numbers(bbox, 4), numbers(matrix, 6)) else {
+        let (Some(bbox), Some(matrix)) = (bbox, matrix) else {
             bail!("forms-ap-all: {}'s /BBox or /Matrix isn't four and six numbers", wheref());
         };
-        Ok(Some((content.clone(), format!("{} {}", box_words(&bbox, &matrix)?, ap::items(content)?))))
+        let words = format!("bbox {} matrix {} {}", bbox.join(" "), matrix.join(" "), ap::items(content)?);
+        Ok(Some((content.clone(), words)))
     };
     let mut out = Vec::new();
     for (i, annot) in annots.iter().enumerate() {

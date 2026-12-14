@@ -188,7 +188,8 @@ pub static KINDS: &[Kind] = &[
     Kind {
         name: "forms-ap-all",
         inputs: PDF,
-        answer: "each widget's /AS and every /N, /D and /R appearance from the saved file, item by item",
+        answer: "each widget's /AS and every /N, /D and /R appearance from the saved file, item by item, each \
+                 number the word the file writes and each cm kept",
         ask: forms_ap_all,
     },
     Kind {

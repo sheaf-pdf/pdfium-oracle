@@ -1,7 +1,7 @@
 # Progress: the Rust port of pdfium.py
 
-**Status: v0.2.0, which writes `forms-ap`'s numbers as the file writes
-them (see [below](#forms-aps-numbers-as-written-v020)). v0.1.0 was the
+**Status: v0.2.0, whose forms kinds write each number as the file writes
+it (see [below](#the-forms-kinds-numbers-as-written-v020)). v0.1.0 was the
 port with the review's fixes, ccitt's adoption and the audit's fixes.** It ports every kind of `oracle/pdfium.py` and the
 check of `oracle/cmyk_lut.py`, and fixes a review's 16 findings and its
 cheap nits, what ccitt's adoption turned up, and the 14 replies an audit
@@ -184,28 +184,37 @@ lacked were ported (`e9befc6d`: pins read `tests/`; `9cdc41e0`: `.objects`
 through `bodies`). Python's output was matched for `run`, `record`,
 `cases`, `pins` and the bump preview (`--build 8206` with a `.differs`).
 
-## forms-ap's numbers as written (v0.2.0)
+## The forms kinds' numbers as written (v0.2.0)
 
 - **Why:** chromium/8206 reads an integer past 32 bits as the number, or the
-  type's limit, where 8152 read 0. `forms-ap` read the saved content with
-  8152's reading copied into the tool, so its answers would go stale at
-  each bump.
+  type's limit, where 8152 read 0. `forms-ap` and `forms-ap-all` read the
+  saved content with 8152's reading copied into the tool, so their answers
+  would go stale at each bump.
 - **The alternative tried:** `FPDFAnnot_GetObject`, which reads a widget's
   appearance as page objects at any build. It gives no `/BBox` or
   `/Matrix`, no font resource names and no text codes, gives colours only
   as 8-bit RGB, and gives nothing for painting that makes no object.
-- **Greg's ruling:** `forms-ap` writes every number as the word the file
+- **Greg's rulings:** both kinds write every number as the word the file
   writes: `/BBox`, `/Matrix`, colours, widths, caps, joins, dashes,
   segments, the clip, and a font's size. Each `Tj` has the `Td`s since the
   text object began or the `Tj` before it (`td X Y` each), in place of
   `at X Y` summed in f32. A `Tj` before any `Tf` is `font % size %`.
-- **`forms-ap-all`** still reads its numbers as 8152 did, since it applies
-  each `cm` and scales widths and sizes, which takes values.
-- **Answers that move:** every `forms-ap` answer whose numbers aren't
-  written as `%.9g` writes them: 126 of pdf-forms' 127, and the 5 of this
-  repository's set. Converted back (each word read and rounded to f32, the
-  `td`s summed, a cap or join to its byte, `size %` as 0), all 127 of
-  pdf-forms' equal v0.1.0's. No other answer of the 12 sets moves.
+  `forms-ap-all` writes each `cm` where the content has it, with `]cm` at
+  the `Q` that ends it, and applies none: it scaled widths, dashes and
+  sizes by the `cm`, which took values.
+- **`bt`:** a text object's first `Tj` has `bt`, as its `Td`s move from the
+  origin, where `BT` puts the text matrix. Without it, an appearance of
+  several text objects would lose where each begins: pdf-forms' list boxes
+  draw each line in its own (`list-select`, `list-values`, `list-no-value`,
+  `list-odd`).
+- **Answers that move:** pdf-forms' `forms-ap`, 126 of 127 (all but
+  `ap-empty`, which draws no text), and `forms-ap-all`, all 28; this
+  repository's set, its 5 `forms-ap` and 3 `forms-ap-all`. No other answer of
+  the 12 sets moves. Read back (each word read and rounded to f32, the `td`s
+  summed from each `bt`, a cap or join to its byte, `size %` as 0, each
+  `cm` applied as v0.1.0 applied it), all 155 of pdf-forms' equal v0.1.0's,
+  and so do this set's but `ap-number-spellings`, whose spellings only
+  PDFium reads. Read back without `bt`, the four list cases don't.
 
 ## Decisions
 
