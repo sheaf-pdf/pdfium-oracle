@@ -96,6 +96,7 @@ pub const FUNCTIONS: &[&str] = &[
     "FPDFDest_GetView",
     "FPDFDoc_GetAttachment",
     "FPDFDoc_GetAttachmentCount",
+    "FPDFDoc_GetPageMode",
     "FPDFFont_GetBaseFontName",
     "FPDFFont_GetIsEmbedded",
     "FPDFFormObj_CountObjects",

@@ -52,12 +52,16 @@ literal-cr-and-crlf	literal	literal-cr-and-crlf.word
 literal-lf	literal	literal-lf.word
 mediabox-two-points	mediabox	mediabox-two-points.obj
 mediabox-by-reference	mediabox	mediabox-by-reference.obj,mediabox-by-reference.objects
+trapped-name	meta	trapped-name.pdf,trapped-name.tag
+trapped-chain-of-two	meta	trapped-chain-of-two.pdf,trapped-chain-of-two.tag
 name-plain	name	name-plain.word
 name-hash-30	name	name-hash-30.word
 number-two-points	number	number-two-points.word
 number-two-minus-real	number	number-two-minus-real.word
 outlines-absent	outlines	outlines-absent.pdf
 outlines-nested-dest-action-color-style	outlines	outlines-nested-dest-action-color-style.pdf
+pagemode-string	pagemode	pagemode-string.pdf
+pagemode-unknown	pagemode	pagemode-unknown.pdf
 pages-plain	pages	pages-plain.pdf
 pages-startxref-past-its-section	pages	pages-startxref-past-its-section.pdf
 name-devicegray	spaces	name-devicegray.pdf
@@ -77,3 +81,7 @@ ap-cap-join-past-int-and-byte	forms-ap	ap-cap-join-past-int-and-byte.pdf
 ap-all-obj-line-in-metadata	forms-ap-all	ap-all-obj-line-in-metadata.pdf
 basefont-nul	content	basefont-nul.content,basefont-nul.res
 ap-number-spellings	forms-ap	ap-number-spellings.pdf
+# These two ask what no set asks of a whole file: an /Info entry of a file with
+# no /Info dictionary, and the page mode of bytes that are no PDF.
+meta-no-info	meta	meta-no-info.pdf,meta-no-info.tag
+pagemode-not-a-pdf	pagemode	pagemode-not-a-pdf.pdf

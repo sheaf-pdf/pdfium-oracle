@@ -52,12 +52,16 @@ literal-cr-and-crlf	text a%0Db%0D%0Ac
 literal-lf	text a%0Ab
 mediabox-two-points	98.8000031 100
 mediabox-by-reference	100 50
+trapped-name	text False
+trapped-chain-of-two	text %
 name-plain	found
 name-hash-30	found
 number-two-points	1.20000005
 number-two-minus-real	-5
 outlines-absent	none
 outlines-nested-dest-action-color-style	bm depth 0 title Part%201 count -1 style 3 color 0.25 0.5 1 dest_page 0 ; bm depth 1 title Child%201.1 count 0 style 1 dest_page 1 ; bm depth 0 title Web%20Link count 0 style 2 act 3 uri https://example.org/doc
+pagemode-string	mode 2
+pagemode-unknown	mode -1
 pages-plain	count 3 : 3 200 0 ; 4 200 0 ; 5 200 0 ; null ; null
 pages-startxref-past-its-section	count 3 : 3 200 0 ; 4 200 0 ; 5 200 0 ; null ; null
 name-devicegray	1
@@ -75,3 +79,5 @@ ap-cap-join-past-int-and-byte	idx 0 bbox 0 0 100 20 matrix 1 0 0 1 0 0 paint str
 ap-all-obj-line-in-metadata	idx 0 as none ap N bbox 0 0 100 20 matrix 1 0 0 1 0 0 items text g 0 font Helv size 10 bt td 2 3 codes Hi
 basefont-nul	text font Cour%00ier size 10 text ab
 ap-number-spellings	idx 0 bbox 0 0 100 20 matrix 1 0 0 1 0 0 paint stroke G 0 w 1 cap 0 join 0 dash none phase 0 m 0 0 l 5000000000 -2147483649 l 5- 1.-5 clip none color g 0 font Helv size 1.2.3 bt td --5 +-3.0 codes Hi
+meta-no-info	no-text
+pagemode-not-a-pdf	no-document
