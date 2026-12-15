@@ -1,5 +1,10 @@
-# pdfium-oracle's config for pdf-lint: the crates' PDFium sets, each a
-# crate's tests/pdfium with its cases.py, and the pin check's files.
+# pdfium-oracle's config for pdf-lint
+# (https://github.com/sheaf-pdf/pdfium-oracle): the crates' PDFium sets,
+# each a crate's tests/pdfium whose answers the crate's tests hold its
+# reading to, its cases.py run through the tool's shim into cases/ and
+# cases.tsv; the pin check's files; and pdf-color's CMYK table.
+# `just test-pdfium` checks them against PDFium itself, and
+# `just pdfium-answers` writes the cases and their answers again.
 
 [[set]]
 path = "crates/pdf-tokenizer/tests/pdfium"

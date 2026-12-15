@@ -21,17 +21,17 @@ Each release holds the Linux x86_64 binary, built and attested by the
 release workflow. To download and verify it:
 
 ```sh
-gh release download v0.2.0 --repo sheaf-pdf/pdfium-oracle --pattern '*.tar.gz*'
-sha256sum --check pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz.sha256
-gh attestation verify pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz \
+gh release download v0.2.1 --repo sheaf-pdf/pdfium-oracle --pattern '*.tar.gz*'
+sha256sum --check pdfium-oracle-v0.2.1-x86_64-unknown-linux-gnu.tar.gz.sha256
+gh attestation verify pdfium-oracle-v0.2.1-x86_64-unknown-linux-gnu.tar.gz \
   --repo sheaf-pdf/pdfium-oracle --signer-workflow sheaf-pdf/pdfium-oracle/.github/workflows/release.yml
-tar -xzf pdfium-oracle-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf pdfium-oracle-v0.2.1-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 Or build it from its tag:
 
 ```sh
-cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.2.0
+cargo install --locked --git https://github.com/sheaf-pdf/pdfium-oracle --tag v0.2.1
 ```
 
 Or from a clone:
@@ -59,7 +59,7 @@ chromium/8152: pdfium-linux-x64.tgz of bblanchon/pdfium-binaries
   attestation: verified by gh 2.83.0
   args.gn: no pdf_enable_rust_jpeg
   library SHA-256 66e304f9bdcbab0ffcf20f50bd045ff64741f868c035c14fe717d9f59e628dae: the lock's library_sha256
-  compatible: 462 symbols exported, 217 declarations as the baseline's
+  compatible: 462 symbols exported, 218 declarations as the baseline's
 /home/me/project/target/pdfium-8152/lib/libpdfium.so
 
 $ pdfium-oracle check                 # every answer against the record
@@ -239,7 +239,7 @@ flag to override it:
 - **Declarations:** the build's `include/*.h`, with comments dropped and
   spacing normalised, against `compat/declarations.txt`. That baseline,
   written from chromium/8152's headers by `pdfium-oracle compat --baseline
-  INCLUDE`, holds 217 declarations: each function the tool calls, each
+  INCLUDE`, holds 218 declarations: each function the tool calls, each
   structure and callback type it fills or reads (`FPDF_FORMFILLINFO`,
   `IPDF_JSPLATFORM`, `FX_FILEAVAIL`, `FX_DOWNLOADHINTS`, `FPDF_FILEACCESS`,
   `FPDF_FILEWRITE`, `FS_MATRIX`, `FS_RECTF`, `TimerCallback` and others),
@@ -316,7 +316,7 @@ exclude = ["CHANGELOG.md", "vendor"]
 ```toml
 build = "8152"
 repository = "bblanchon/pdfium-binaries"
-tool = "0.2.0"
+tool = "0.2.1"
 
 [archive.linux-x64]
 name = "pdfium-linux-x64.tgz"
@@ -372,6 +372,8 @@ lists them from the registry in `src/kinds.rs`.
 | `mediabox` | `.obj` [`.objects`] | Page 0's width and height with the `/MediaBox` given, or `no-page`. |
 | `kids` | `.obj` [`.objects`] | Page 0's width and height with the page tree's `/Kids` given, or `no-page`. |
 | `info` | `.obj` `.tag` [`.objects`] | The `/Info` entry `FPDF_GetMetaText` gives for the key (the tag's bytes to its first NUL, whatever their encoding), `text` and the text (`%` where it is empty); `no-text` where it gives no text at all, which it does for a document with no `/Info` dictionary; or `no-document`. |
+| `meta` | `.pdf` `.tag` | As `info`, of a whole file as it is: the trailer's `/Info` entry `FPDF_GetMetaText` gives for the key, `text` and the text (`%` where it is empty); `no-text` where it gives no text at all (a file with no `/Info` dictionary); or `no-document`. |
+| `pagemode` | `.pdf` | `mode N`, as `FPDFDoc_GetPageMode` numbers the catalog's `/PageMode`: `0` (`UseNone`, and where there is none) to `5` (`UseAttachments`), and `-1` for a mode it doesn't know; or `no-document`. |
 | `pages` | `.pdf` | `FPDF_GetPageCount`, then each page to two past it (the count taken at most 64, so up to 66 pages): width, height and quarter turns, or `null`. |
 | `avail` | `.pdf` [`.password`] | The file fed to `FPDFAvail_*` from its first 1,024 bytes, opened with the password's bytes (to its first NUL, whatever their encoding): linearization, what each stage took, and each page's availability. A stage that never answers is `stuck`: PDFium asks for nothing more, or still asks after 4,096 rounds of being given what it asked. |
 | `spaces` | `.pdf` | Each 8x1 unfiltered image's component count, from its raw length. |
@@ -424,7 +426,12 @@ Such a fix is a minor version while the tool is 0.x, and its release notes
 name every kind and case whose answer moves, and why. A consumer then
 records again at the same build, and judges its own code against the
 corrected answers. A patch version never changes an answer at the same
-build.
+build. A version that gains a kind and moves no answer is a patch, so two
+versions of the same minor answer alike every question both can ask. A
+lock still names one version whole: with any other, a patch of its minor
+among them, `check` and `run` warn and `record` refuses, since a record is
+the answers of the version its lock names. Moving a lock to a patch of its
+minor asks for no answer to be judged again.
 
 ## In CI
 
@@ -440,7 +447,7 @@ steps:
   - uses: actions/checkout@v7
     with:
       persist-credentials: false
-  - uses: sheaf-pdf/pdfium-oracle@v0.2.0
+  - uses: sheaf-pdf/pdfium-oracle@v0.2.1
   - run: pdfium-oracle check && pdfium-oracle cases
 ```
 
@@ -476,8 +483,10 @@ two cases of each kind with their answers at chromium/8152, copied from
 pdf-lint's and ccitt's sets. The set holds cases of the tool's own too: two
 that pass an info tag and a password that aren't UTF-8, and, under a
 comment at the end of `cases.tsv`, one for each answer the port from
-pdfium.py misreported, as the tool now gives it. Without a library, the
-live tests are skipped.
+pdfium.py misreported, as the tool now gives it, and two that ask what no
+set asks of a whole file (`meta` of a file with no `/Info` dictionary,
+`pagemode` of bytes that are no PDF). Without a library, the live tests
+are skipped.
 
 ## License
 

@@ -97,6 +97,20 @@ pub static KINDS: &[Kind] = &[
         ask: info,
     },
     Kind {
+        name: "meta",
+        inputs: &[need("pdf", "a complete file"), need("tag", "the key asked")],
+        answer: "text and the trailer's /Info entry FPDF_GetMetaText gives, no-text where it gives none \
+                 (no /Info dictionary), or no-document",
+        ask: meta,
+    },
+    Kind {
+        name: "pagemode",
+        inputs: PDF,
+        answer: "mode and the page mode FPDFDoc_GetPageMode gives (-1 unknown, 0 UseNone to 5 UseAttachments), \
+                 or no-document",
+        ask: pagemode,
+    },
+    Kind {
         name: "pages",
         inputs: PDF,
         answer: "the page count, then each page to two past it (or 64): width, height and quarter turns, or null",
@@ -359,10 +373,27 @@ fn kids(lib: &Lib, _: &str, files: &Files) -> Result<String> {
 
 fn info(lib: &Lib, _: &str, files: &Files) -> Result<String> {
     let made = pdf(&Page { info: Some(file(files, "obj")?), objects: opt(files, "objects"), ..Page::default() })?;
-    Ok(match lib.meta(&made, file(files, "tag")?) {
+    Ok(meta_answer(lib.meta(&made, file(files, "tag")?)))
+}
+
+/// `info`'s question of a whole file: the file as given, not one made.
+fn meta(lib: &Lib, _: &str, files: &Files) -> Result<String> {
+    Ok(meta_answer(lib.meta(file(files, "pdf")?, file(files, "tag")?)))
+}
+
+/// `info`'s and `meta`'s words for what `FPDF_GetMetaText` gave.
+fn meta_answer(text: Option<Option<Vec<u8>>>) -> String {
+    match text {
         None => "no-document".into(),
         Some(None) => "no-text".into(),
         Some(Some(text)) => format!("text {}", esc(&text)),
+    }
+}
+
+fn pagemode(lib: &Lib, _: &str, files: &Files) -> Result<String> {
+    Ok(match lib.page_mode(file(files, "pdf")?) {
+        None => "no-document".into(),
+        Some(mode) => format!("mode {mode}"),
     })
 }
 
@@ -555,7 +586,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), n);
-        assert_eq!(n, 32);
+        assert_eq!(n, 34);
     }
 
     /// README.md's table of kinds has a row for each.

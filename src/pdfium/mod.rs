@@ -1213,6 +1213,16 @@ impl Lib {
         // SAFETY: the document is open.
         Some(unsafe { self.b.FPDF_GetFormType(doc.handle) })
     }
+
+    /// pdfium.py's `page_mode`: the catalog's page mode, as
+    /// `FPDFDoc_GetPageMode` numbers it (-1 for one it doesn't know, 0 for
+    /// UseNone to 5 for UseAttachments); None where the document doesn't
+    /// load.
+    pub fn page_mode(&self, data: &[u8]) -> Option<c_int> {
+        let doc = self.doc(data)?;
+        // SAFETY: the document is open.
+        Some(unsafe { self.b.FPDFDoc_GetPageMode(doc.handle) })
+    }
 }
 
 #[cfg(test)]

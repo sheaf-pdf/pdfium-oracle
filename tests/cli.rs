@@ -261,7 +261,7 @@ fn kinds_lists_every_kind() {
         .filter(|l| !l.starts_with(' '))
         .map(|l| l.split(' ').next().unwrap().into())
         .collect();
-    assert_eq!(names.len(), 32);
+    assert_eq!(names.len(), 34);
     for kind in ["content", "mediabox", "avail", "fonts-boxes", "forms-press", "viewer", "fax"] {
         assert!(names.iter().any(|n| n == kind), "{kind}");
     }

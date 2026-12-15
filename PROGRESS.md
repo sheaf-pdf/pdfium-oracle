@@ -1,8 +1,10 @@
 # Progress: the Rust port of pdfium.py
 
-**Status: v0.2.0, whose forms kinds write each number as the file writes
-it (see [below](#the-forms-kinds-numbers-as-written-v020)). v0.1.0 was the
-port with the review's fixes, ccitt's adoption and the audit's fixes.** It ports every kind of `oracle/pdfium.py` and the
+**Status: v0.2.1, which gains the whole-file kinds `meta` and `pagemode`
+and moves no answer (see [below](#the-whole-file-kinds-meta-and-pagemode-v021)).
+v0.2.0's forms kinds write each number as the file writes it (see
+[below](#the-forms-kinds-numbers-as-written-v020)). v0.1.0 was the port
+with the review's fixes, ccitt's adoption and the audit's fixes.** It ports every kind of `oracle/pdfium.py` and the
 check of `oracle/cmyk_lut.py`, and fixes a review's 16 findings and its
 cheap nits, what ccitt's adoption turned up, and the 14 replies an audit
 found pdfium.py (and so the port) read otherwise than PDFium gave them.
@@ -179,7 +181,8 @@ array's order, or the case listed as differing.
 
 ## The port
 
-All 32 kinds are in `src/kinds.rs`' registry. Two changes the reference
+All 34 kinds are in `src/kinds.rs`' registry: the port's 32, and `meta`
+and `pagemode` ([below](#the-whole-file-kinds-meta-and-pagemode-v021)). Two changes the reference
 lacked were ported (`e9befc6d`: pins read `tests/`; `9cdc41e0`: `.objects`
 through `bodies`). Python's output was matched for `run`, `record`,
 `cases`, `pins` and the bump preview (`--build 8206` with a `.differs`).
@@ -216,6 +219,24 @@ through `bodies`). Python's output was matched for `run`, `record`,
   and so do this set's but `ap-number-spellings`, whose spellings only
   PDFium reads. Read back without `bt`, the four list cases don't.
 
+## The whole-file kinds `meta` and `pagemode` (v0.2.1)
+
+- **Why:** pdf-lint's pdfium.py gained two kinds after the port, which
+  pdf-semantics' set asks (15 cases): `pagemode`, the catalog's
+  `/PageMode` as `FPDFDoc_GetPageMode` numbers it, and `meta`, the
+  trailer's `/Info` entry `FPDF_GetMetaText` gives, of a whole file where
+  `info` asks it of a fragment wrapped in a page.
+- **Ported:** `Lib::page_mode`, and `meta` through `Lib::meta`, which
+  `info` reads by; `meta` answers in `info`'s words (`no-text` where
+  PDFium gives no text at all, a lone surrogate as WTF-8), where
+  pdfium.py's `meta` wrote `text %` for no text at all. No recorded case
+  gives none, so no answer differs. `compat` adds `FPDFDoc_GetPageMode`
+  (218 declarations).
+- **Checked:** pdf-semantics' 15 answers as recorded, and no other answer
+  of the 12 sets moves; the own set gains 4 cases copied from
+  pdf-semantics' and 2 of its own (`meta-no-info`, `pagemode-not-a-pdf`),
+  each held to a direct call of chromium/8152.
+
 ## Decisions
 
 - **pdfium-render `=0.9.6`, `pdfium_8125`, without `thread_safe`.** The
@@ -223,7 +244,7 @@ through `bodies`). Python's output was matched for `run`, `record`,
   feature's global lock would deadlock a form callback that calls into
   PDFium.
 - **`compat/`:** holds a build to the 462 symbols the bindings bind and to
-  217 declarations from 8152's headers. There is no override.
+  218 declarations from 8152's headers. There is no override.
 - **Record headers:** an existing record's first line is kept, so a record
   made at the same build is the same file; a new one is the tool's own.
 - **The CMYK check's page:** compressed with miniz_oxide. PDFium reads the
@@ -239,8 +260,9 @@ through `bodies`). Python's output was matched for `run`, `record`,
   attestations: needs a remote.
 - A gh of 2.49 or later on this machine, to see an attestation verified
   live (the classification of gh's failures is unit-tested only).
-- Removing `oracle/` from pdf-lint, and pdf-lint's own config and lock
-  (drafts in `examples/pdf-lint`, `library_sha256` added).
+- Removing `oracle/` from pdf-lint. `examples/pdf-lint` is the config and
+  lock pdf-lint keeps at its root, all 11 of its sets with their
+  generators, its pins and its CMYK table.
 - Weekly bumps.
 - A remote: the repository URL in Cargo.toml and README.md is
   `sheaf-pdf/pdfium-oracle`, assumed.

@@ -73,6 +73,7 @@ FPDFDest_GetLocationInPage	FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV FPDFDest_GetLocat
 FPDFDest_GetView	FPDF_EXPORT unsigned long FPDF_CALLCONV FPDFDest_GetView(FPDF_DEST dest,unsigned long*pNumParams,FS_FLOAT*pParams);
 FPDFDoc_GetAttachment	FPDF_EXPORT FPDF_ATTACHMENT FPDF_CALLCONV FPDFDoc_GetAttachment(FPDF_DOCUMENT document,int index);
 FPDFDoc_GetAttachmentCount	FPDF_EXPORT int FPDF_CALLCONV FPDFDoc_GetAttachmentCount(FPDF_DOCUMENT document);
+FPDFDoc_GetPageMode	FPDF_EXPORT int FPDF_CALLCONV FPDFDoc_GetPageMode(FPDF_DOCUMENT document);
 FPDFFont_GetBaseFontName	FPDF_EXPORT size_t FPDF_CALLCONV FPDFFont_GetBaseFontName(FPDF_FONT font,char*buffer,size_t length);
 FPDFFont_GetIsEmbedded	FPDF_EXPORT int FPDF_CALLCONV FPDFFont_GetIsEmbedded(FPDF_FONT font);
 FPDFFormObj_CountObjects	FPDF_EXPORT int FPDF_CALLCONV FPDFFormObj_CountObjects(FPDF_PAGEOBJECT form_object);
